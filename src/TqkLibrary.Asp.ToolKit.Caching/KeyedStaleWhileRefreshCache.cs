@@ -52,6 +52,7 @@ namespace TqkLibrary.Asp.ToolKit.Caching
         private readonly ILogger? _logger;
         private readonly TimeSpan? _failureHoldFor;
         private readonly TimeSpan? _maxStaleBackoff;
+        private readonly TimeSpan? _lockWaitTimeout;
         private CancellationTokenSource _generation = new();
 
         /// <param name="timeProvider">Clock.</param>
@@ -61,8 +62,10 @@ namespace TqkLibrary.Asp.ToolKit.Caching
         /// <param name="comparer">Optional key comparer (for example <see cref="StringComparer.OrdinalIgnoreCase"/>).</param>
         /// <param name="failureHoldFor">Passed to each inner cache (default <see cref="StaleWhileRefreshCache{T}.FailureHoldFor"/>).</param>
         /// <param name="maxStaleBackoff">Passed to each inner cache (default <see cref="StaleWhileRefreshCache{T}.MaxStaleBackoff"/>).</param>
+        /// <param name="lockWaitTimeout">Passed to each inner cache (default <see langword="null"/>: wait without limit).</param>
         public KeyedStaleWhileRefreshCache(TimeProvider timeProvider, TimeSpan ttl, int maxEntries, ILogger? logger = null,
-            IEqualityComparer<TKey>? comparer = null, TimeSpan? failureHoldFor = null, TimeSpan? maxStaleBackoff = null)
+            IEqualityComparer<TKey>? comparer = null, TimeSpan? failureHoldFor = null, TimeSpan? maxStaleBackoff = null,
+            TimeSpan? lockWaitTimeout = null)
         {
             ArgumentNullException.ThrowIfNull(timeProvider);
             ArgumentOutOfRangeException.ThrowIfLessThan(maxEntries, 1);
@@ -81,6 +84,7 @@ namespace TqkLibrary.Asp.ToolKit.Caching
             _logger = logger;
             _failureHoldFor = failureHoldFor;
             _maxStaleBackoff = maxStaleBackoff;
+            _lockWaitTimeout = lockWaitTimeout;
         }
 
         /// <summary>Number of keys currently held (keys with a first load still in flight are not counted).</summary>
@@ -143,7 +147,7 @@ namespace TqkLibrary.Asp.ToolKit.Caching
         /// </summary>
         private async Task<T> GetNewAsync(TKey key, Func<StaleWhileRefreshCache<T>, Task<T>> get)
         {
-            var slot = _pending.GetOrAdd(key, _ => new StaleWhileRefreshCache<T>(_timeProvider, _ttl, _logger, _failureHoldFor, _maxStaleBackoff));
+            var slot = _pending.GetOrAdd(key, _ => new StaleWhileRefreshCache<T>(_timeProvider, _ttl, _logger, _failureHoldFor, _maxStaleBackoff, _lockWaitTimeout));
             try
             {
                 return await get(slot).ConfigureAwait(false);

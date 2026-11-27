@@ -187,6 +187,56 @@ public sealed class StaleWhileRefreshCacheTests
     }
 
     [Fact]
+    public async Task Get_LockWaitTimeout_QueuedWaiterGivesUpWhileLoaderHangs()
+    {
+        var cache = new StaleWhileRefreshCache<int>(new FakeTimeProvider(), Ttl,
+            lockWaitTimeout: TimeSpan.FromMilliseconds(100));
+        var gate = new TaskCompletionSource<int>();
+        var holder = cache.GetAsync(_ => gate.Task);
+
+        var waiter = cache.GetAsync(_ => Task.FromResult(2));
+        var finished = await Task.WhenAny(waiter, Task.Delay(TimeSpan.FromSeconds(10)));
+        Assert.Same(waiter, finished);
+        await Assert.ThrowsAsync<TimeoutException>(() => waiter);
+
+        // The holder still owns the lock and completes normally; the lock is usable afterwards.
+        gate.SetResult(1);
+        Assert.Equal(1, await holder);
+        Assert.Equal(1, await cache.GetAsync(_ => Task.FromResult(3)));
+    }
+
+    [Fact]
+    public async Task Get_LockWaitTimeoutAfterInvalidate_ThrowsInsteadOfServingInvalidatedValue()
+    {
+        var cache = new StaleWhileRefreshCache<int>(new FakeTimeProvider(), Ttl,
+            lockWaitTimeout: TimeSpan.FromMilliseconds(100));
+        Assert.Equal(1, await cache.GetAsync(_ => Task.FromResult(1)));
+        cache.Invalidate();
+        var gate = new TaskCompletionSource<int>();
+        var holder = cache.GetAsync(_ => gate.Task);
+
+        await Assert.ThrowsAsync<TimeoutException>(() => cache.GetAsync(_ => Task.FromResult(3)));
+
+        gate.SetResult(2);
+        Assert.Equal(2, await holder);
+    }
+
+    [Fact]
+    public async Task Get_NoLockWaitTimeout_WaiterKeepsWaiting()
+    {
+        var cache = new StaleWhileRefreshCache<int>(new FakeTimeProvider(), Ttl);
+        var gate = new TaskCompletionSource<int>();
+        var holder = cache.GetAsync(_ => gate.Task);
+        var waiter = cache.GetAsync(_ => Task.FromResult(2));
+
+        await Task.Delay(200);
+        Assert.False(waiter.IsCompleted);
+        gate.SetResult(1);
+        Assert.Equal(1, await holder);
+        Assert.Equal(1, await waiter);
+    }
+
+    [Fact]
     public async Task Get_LoadFailsWithStale_ExtendsStaleSoLoadIsNotRetriedForBackoff()
     {
         var time = new FakeTimeProvider();

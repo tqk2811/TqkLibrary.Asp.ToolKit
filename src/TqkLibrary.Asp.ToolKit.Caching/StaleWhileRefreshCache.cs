@@ -25,7 +25,9 @@ namespace TqkLibrary.Asp.ToolKit.Caching
     ///   <item>The value is shared by every caller: never mutate it.</item>
     ///   <item><b>The <c>load</c> delegate must enforce its own timeout.</b> The first load (and a load after
     ///   Invalidate) holds the lock and only observes the caller's token; there is no internal timeout, so a load that
-    ///   never completes blocks every caller that has no old value to fall back on.</item>
+    ///   never completes blocks every caller that has no old value to fall back on. Pass <c>lockWaitTimeout</c> to
+    ///   bound how long such callers queue: when it elapses they get a <see cref="TimeoutException"/>. An invalidated
+    ///   old value is deliberately NOT served on timeout (Invalidate means it is known to be wrong).</item>
     /// </list>
     /// </summary>
     /// <typeparam name="T">Cached value type.</typeparam>
@@ -47,6 +49,7 @@ namespace TqkLibrary.Asp.ToolKit.Caching
         private readonly ILogger? _logger;
         private readonly TimeSpan _failureHoldFor;
         private readonly TimeSpan _maxStaleBackoff;
+        private readonly TimeSpan _lockWaitTimeout;
 
         private volatile Entry? _entry;
         private volatile Failure? _failure;
@@ -58,15 +61,21 @@ namespace TqkLibrary.Asp.ToolKit.Caching
         /// <param name="logger">Optional; logs a warning when a refresh fails and the old value is served.</param>
         /// <param name="failureHoldFor">How long a load error is remembered for callers queued on the lock (default <see cref="FailureHoldFor"/>).</param>
         /// <param name="maxStaleBackoff">Upper bound of the extension given to an old value after a failed refresh (default <see cref="MaxStaleBackoff"/>).</param>
+        /// <param name="lockWaitTimeout">How long a caller with no usable old value (first load, after Invalidate) waits for
+        /// the lock held by another loader before giving up with <see cref="TimeoutException"/>. <see langword="null"/>
+        /// (default) waits without limit. Measured in real time (<see cref="SemaphoreSlim"/>), not by <paramref name="timeProvider"/>.</param>
         public StaleWhileRefreshCache(TimeProvider timeProvider, TimeSpan ttl, ILogger? logger = null,
-            TimeSpan? failureHoldFor = null, TimeSpan? maxStaleBackoff = null)
+            TimeSpan? failureHoldFor = null, TimeSpan? maxStaleBackoff = null, TimeSpan? lockWaitTimeout = null)
         {
             ArgumentNullException.ThrowIfNull(timeProvider);
+            if (lockWaitTimeout is { } wait && wait < TimeSpan.Zero)
+                throw new ArgumentOutOfRangeException(nameof(lockWaitTimeout), wait, "Must not be negative.");
             _timeProvider = timeProvider;
             _ttl = ttl;
             _logger = logger;
             _failureHoldFor = failureHoldFor ?? FailureHoldFor;
             _maxStaleBackoff = maxStaleBackoff ?? MaxStaleBackoff;
+            _lockWaitTimeout = lockWaitTimeout ?? Timeout.InfiniteTimeSpan;
         }
 
         /// <summary>
@@ -108,7 +117,10 @@ namespace TqkLibrary.Asp.ToolKit.Caching
             }
             else
             {
-                await _lock.WaitAsync(cancellationToken).ConfigureAwait(false);
+                // Lock not taken on timeout: nothing to release, so throw before the try/finally below.
+                if (!await _lock.WaitAsync(_lockWaitTimeout, cancellationToken).ConfigureAwait(false))
+                    throw new TimeoutException(
+                        $"Timed out after {_lockWaitTimeout} waiting for another caller loading cached {typeof(T).Name}.");
             }
 
             try
