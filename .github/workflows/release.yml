@@ -116,5 +116,5 @@ jobs:
             git tag $tag $env:GITHUB_SHA
             if ($LASTEXITCODE -ne 0) { exit 1 }
             git push origin "refs/tags/$tag"
-            if ($LASTEXITCODE -ne 0) { Write-Error "Pushed $path but could not push tag $tag: push it by hand on $env:GITHUB_SHA"; exit 1 }
+            if ($LASTEXITCODE -ne 0) { Write-Error "Pushed $path but could not push tag ${tag}: push it by hand on $env:GITHUB_SHA"; exit 1 }
           }
