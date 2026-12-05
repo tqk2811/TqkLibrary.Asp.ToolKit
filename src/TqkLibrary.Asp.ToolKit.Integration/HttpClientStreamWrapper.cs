@@ -22,7 +22,9 @@ namespace TqkLibrary.Asp.ToolKit.Integration
         {
             await _stream.DisposeAsync();
             _httpResponseMessage.Dispose();
-            await base.DisposeAsync();
+            // base.DisposeAsync() would call Dispose(true) and dispose both a second time; finish only the Stream part.
+            base.Dispose(false);
+            GC.SuppressFinalize(this);
         }
         public override bool CanTimeout => _stream.CanTimeout;
         public override int ReadTimeout { get => _stream.ReadTimeout; set => _stream.ReadTimeout = value; }
@@ -40,6 +42,12 @@ namespace TqkLibrary.Asp.ToolKit.Integration
         public override int Read(byte[] buffer, int offset, int count) => _stream.Read(buffer, offset, count);
         public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
             => _stream.ReadAsync(buffer, offset, count, cancellationToken);
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+            => _stream.ReadAsync(buffer, cancellationToken);
+        public override int Read(Span<byte> buffer) => _stream.Read(buffer);
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+            => _stream.WriteAsync(buffer, cancellationToken);
+        public override void Write(ReadOnlySpan<byte> buffer) => _stream.Write(buffer);
         public override long Seek(long offset, SeekOrigin origin) => _stream.Seek(offset, origin);
         public override void SetLength(long value) => _stream.SetLength(value);
         public override void Write(byte[] buffer, int offset, int count) => _stream.Write(buffer, offset, count);

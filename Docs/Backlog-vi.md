@@ -9,11 +9,11 @@ Việc còn treo và đề xuất của thư viện. Mỗi mục: vấn đề, v
 - **Vì sao**: rò kết nối HTTP trong pool khi lỗi; hủy không có tác dụng ở bước này.
 - **Ngày ghi**: 2026-11-30
 
-### [Thấp] HttpClientStreamWrapper thiếu override Memory/Span, dispose hai lần, Length dễ sai
+### [Thấp] HttpClientStreamWrapper.Length trả Content-Length, có thể khác số byte thật
 
-- **Vấn đề**: không override `ReadAsync(Memory<byte>, ...)`/`Read(Span<byte>)` nên `Stream` gốc chuyển qua bản mảng (thuê buffer + copy). `DisposeAsync` dispose `_stream`/`_httpResponseMessage` rồi gọi `base.DisposeAsync()`, mà bản gốc gọi lại `Dispose(true)` nên dispose lần hai. `Length` trả header `Content-Length`, có thể khác số byte thật của stream (vd nội dung đã được giải nén tự động).
-- **Vị trí**: `src/TqkLibrary.Asp.ToolKit.Integration/HttpClientStreamWrapper.cs:15-26`, `src/TqkLibrary.Asp.ToolKit.Integration/HttpClientStreamWrapper.cs:36`, `src/TqkLibrary.Asp.ToolKit.Integration/HttpClientStreamWrapper.cs:40-42`.
-- **Vì sao**: hiệu năng khi copy stream lớn, và hành vi dispose/Length khó đoán.
+- **Vấn đề**: `Length` trả header `Content-Length`, có thể khác số byte thật của stream (vd nội dung đã được giải nén tự động). Đổi sang ném `NotSupportedException` khi stream không seek được là thay đổi hành vi công khai, cần user quyết.
+- **Vị trí**: `src/TqkLibrary.Asp.ToolKit.Integration/HttpClientStreamWrapper.cs` (thuộc tính `Length`).
+- **Vì sao**: người gọi dùng `Length` để cấp buffer/hiện tiến độ sẽ sai.
 - **Ngày ghi**: 2026-11-30
 
 ### [Vừa] PostData.PostAsJsonAsync đọc toàn bộ body rồi bỏ, không truyền token, làm mất nội dung lỗi
