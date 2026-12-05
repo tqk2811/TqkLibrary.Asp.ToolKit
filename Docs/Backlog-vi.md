@@ -9,13 +9,6 @@ Việc còn treo và đề xuất của thư viện. Mỗi mục: vấn đề, v
 - **Vì sao**: người gọi dùng `Length` để cấp buffer/hiện tiến độ sẽ sai.
 - **Ngày ghi**: 2026-11-30
 
-### [Vừa] HttpCacheInvalidationSender làm mất invalidation đang chờ khi app tắt
-
-- Vấn đề: khi `stoppingToken` bị huỷ, `Task.Delay(debounce, ..., stoppingToken)` ném OCE và vòng lặp `break`; nhóm `first` vừa đọc cùng mọi phần tử còn trong channel bị bỏ, không có lượt gửi cuối (flush). Process khác giữ dữ liệu cũ tới hết TTL.
-- Vị trí: `src/TqkLibrary.Asp.ToolKit.Caching/Remote/HttpCacheInvalidationSender.cs:91`, `src/TqkLibrary.Asp.ToolKit.Caching/Remote/HttpCacheInvalidationSender.cs:119`
-- Vì sao: một lệnh ghi DB xong ngay trước lúc deploy/restart thì invalidation của nó không bao giờ tới process khác. Sửa: khi dừng thì gom batch còn lại rồi gửi một lần bằng token có timeout ngắn (vd `HostOptions.ShutdownTimeout`), log Warning các nhóm bị bỏ.
-- Ngày ghi: 2026-11-30
-
 ### [Vừa] HttpCacheInvalidationNotifier bỏ invalidation khi channel đầy mà không log
 
 - Vấn đề: channel `DropOldest` cùng `TryWrite` bỏ nhóm cũ nhất khi đầy (vd sender đang retry lâu vì target chết). Không có log hay counter nào báo nhóm đã bị bỏ.

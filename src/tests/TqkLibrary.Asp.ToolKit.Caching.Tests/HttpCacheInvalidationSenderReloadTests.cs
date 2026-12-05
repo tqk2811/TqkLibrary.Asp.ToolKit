@@ -151,4 +151,21 @@ public sealed class HttpCacheInvalidationSenderReloadTests
 
         Assert.Equal(new Uri(otherUrl), h.Handler.Requests.Single());
     }
+
+    [Fact]
+    public async Task StopDuringDebounce_FlushesPendingGroupsOnce()
+    {
+        var h = new Harness();
+        var slow = NewOptions(ValidUrl);
+        // The fake clock never advances: the debounce only ends when the host stops.
+        slow.Debounce = TimeSpan.FromHours(1);
+        h.Monitor.CurrentValue = slow;
+        await h.StartAsync();
+
+        h.Notifier.OnInvalidated([TestGroup.A]);
+        h.Notifier.OnInvalidated([TestGroup.B]);
+        await h.DisposeAsync();
+
+        Assert.Single(h.Handler.Requests);
+    }
 }
