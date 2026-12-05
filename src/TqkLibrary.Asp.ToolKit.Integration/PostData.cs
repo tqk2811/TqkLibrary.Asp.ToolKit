@@ -14,7 +14,6 @@ namespace TqkLibrary.Asp.ToolKit.Integration
             using var res = await Build()
                 .WithUrlPostJson(url, data!)
                 .ExecuteAsync(cancellationToken);
-            string body = await res.Content.ReadAsStringAsync();
             res.EnsureSuccessStatusCode();
         }
 

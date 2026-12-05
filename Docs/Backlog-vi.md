@@ -9,13 +9,6 @@ Việc còn treo và đề xuất của thư viện. Mỗi mục: vấn đề, v
 - **Vì sao**: người gọi dùng `Length` để cấp buffer/hiện tiến độ sẽ sai.
 - **Ngày ghi**: 2026-11-30
 
-### [Vừa] PostData.PostAsJsonAsync đọc toàn bộ body rồi bỏ, không truyền token, làm mất nội dung lỗi
-
-- Vấn đề: `ReadAsStringAsync()` đọc hết body (không giới hạn kích thước, không truyền `cancellationToken`) vào biến `body` không dùng tới, sau đó `EnsureSuccessStatusCode()` ném `HttpRequestException` mà không kèm body đó.
-- Vị trí: `src/TqkLibrary.Asp.ToolKit.Integration/PostData.cs:14-18`
-- Vì sao: response lớn làm tốn bộ nhớ vô ích, việc hủy không có tác dụng ở bước đọc body, người gọi mất thông tin lỗi của server. Sửa: bỏ dòng đọc body, hoặc chỉ đọc khi status lỗi (truyền token) và đưa body vào exception.
-- Ngày ghi: 2026-11-30
-
 ### [Vừa] HttpCacheInvalidationSender làm mất invalidation đang chờ khi app tắt
 
 - Vấn đề: khi `stoppingToken` bị huỷ, `Task.Delay(debounce, ..., stoppingToken)` ném OCE và vòng lặp `break`; nhóm `first` vừa đọc cùng mọi phần tử còn trong channel bị bỏ, không có lượt gửi cuối (flush). Process khác giữ dữ liệu cũ tới hết TTL.
