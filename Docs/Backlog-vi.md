@@ -16,13 +16,6 @@ Việc còn treo và đề xuất của thư viện. Mỗi mục: vấn đề, v
 - **Vì sao**: hiệu năng khi copy stream lớn, và hành vi dispose/Length khó đoán.
 - **Ngày ghi**: 2026-11-30
 
-### [Vừa] CurrentUserCache ném lỗi khi app đăng ký IMemoryCache có SizeLimit
-
-- Vấn đề: `CurrentUserCache.Set` và `SetFailure` ghi vào `IMemoryCache` dùng chung của app mà không đặt `Size`. Khi app cấu hình `AddMemoryCache(o => o.SizeLimit = ...)`, `MemoryCache.Set` ném `InvalidOperationException` ("Cache entry must specify a value for Size when SizeLimit is set") ở mọi request đã đăng nhập, nên mọi trang có cookie đều lỗi 500. `DeviceChallengeService` đã xử lý đúng chuyện này (`Size = 1`, có comment), còn `CurrentUserCache` thì chưa.
-- Vị trí: `src/TqkLibrary.Asp.ToolKit.Auth.Web/CurrentUserCache.cs:42-44`, `src/TqkLibrary.Asp.ToolKit.Auth.Web/CurrentUserCache.cs:61-63`
-- Vì sao: crash toàn site chỉ vì app bật SizeLimit cho cache của nó; sửa: thêm `.SetSize(1)` cho cả hai entry (hoặc dùng `MemoryCache` riêng như `DeviceBindingCache`), kèm test với `SizeLimit`.
-- Ngày ghi: 2026-11-30
-
 ### [Vừa] PostData.PostAsJsonAsync đọc toàn bộ body rồi bỏ, không truyền token, làm mất nội dung lỗi
 
 - Vấn đề: `ReadAsStringAsync()` đọc hết body (không giới hạn kích thước, không truyền `cancellationToken`) vào biến `body` không dùng tới, sau đó `EnsureSuccessStatusCode()` ném `HttpRequestException` mà không kèm body đó.
@@ -42,13 +35,6 @@ Việc còn treo và đề xuất của thư viện. Mỗi mục: vấn đề, v
 - Vấn đề: channel `DropOldest` cùng `TryWrite` bỏ nhóm cũ nhất khi đầy (vd sender đang retry lâu vì target chết). Không có log hay counter nào báo nhóm đã bị bỏ.
 - Vị trí: `src/TqkLibrary.Asp.ToolKit.Caching/Remote/HttpCacheInvalidationNotifier.cs:24`, `src/TqkLibrary.Asp.ToolKit.Caching/Remote/HttpCacheInvalidationNotifier.cs:38`
 - Vì sao: mất invalidation âm thầm thì cache ở process khác sai mà không ai biết. Vì TGroup là enum, số giá trị hữu hạn nên dùng một tập "dirty" (HashSet hoặc bitmask) thay cho hàng đợi: không bao giờ phải bỏ, và tự gộp trùng.
-- Ngày ghi: 2026-11-30
-
-### [Thấp] Thiếu test cho CurrentUserCache khi IMemoryCache có SizeLimit
-
-- Vấn đề: lỗi ở mục trên không bị test nào chặn; `DeviceChallengeService` có cùng rủi ro nhưng đã sửa, cho thấy đây là chỗ dễ tái phát.
-- Vị trí: `src/TqkLibrary.Asp.ToolKit.Auth.Web/CurrentUserCache.cs:36-64`
-- Vì sao: một test dựng `MemoryCache` với `SizeLimit` rồi gọi `Set`/`SetFailure` là đủ chặn hồi quy.
 - Ngày ghi: 2026-11-30
 
 ### [Thấp] CookieModel.ToCookie ném lỗi với Domain rỗng và Expires mất Kind khi lưu/đọc lại
