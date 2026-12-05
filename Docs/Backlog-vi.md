@@ -2,13 +2,6 @@
 
 Việc còn treo và đề xuất của thư viện. Mỗi mục: vấn đề, vị trí, vì sao nên làm, ngày ghi. Xử lý xong thì xoá mục trong cùng commit.
 
-### [Thấp] DownloadFile rò HttpResponseMessage khi đọc stream lỗi và bỏ qua token
-
-- **Vấn đề**: `ReadAsStreamAsync()` gọi không truyền `cancellationToken` và nằm ngoài khối try; nếu nó ném lỗi thì `httpResponseMessage` không được dispose.
-- **Vị trí**: `src/TqkLibrary.Asp.ToolKit.Integration/DownloadFile.cs:12-23`.
-- **Vì sao**: rò kết nối HTTP trong pool khi lỗi; hủy không có tác dụng ở bước này.
-- **Ngày ghi**: 2026-11-30
-
 ### [Thấp] HttpClientStreamWrapper.Length trả Content-Length, có thể khác số byte thật
 
 - **Vấn đề**: `Length` trả header `Content-Length`, có thể khác số byte thật của stream (vd nội dung đã được giải nén tự động). Đổi sang ném `NotSupportedException` khi stream không seek được là thay đổi hành vi công khai, cần user quyết.
