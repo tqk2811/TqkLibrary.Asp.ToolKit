@@ -37,13 +37,6 @@ Việc còn treo và đề xuất của thư viện. Mỗi mục: vấn đề, v
 - Vì sao: endpoint ẩn danh cũng sập khi store lỗi; client không phân biệt được lỗi tạm thời. Sửa: ghi tài liệu rõ hành vi này, hoặc bắt lỗi (trừ `OperationCanceledException` do `RequestAborted`), log, và trả `AuthenticateResult.Fail` kèm lý do riêng (vd `Unavailable`).
 - Ngày ghi: 2026-11-30
 
-### [Thấp] KeyedStaleWhileRefreshCache: hở giữa miss cache và Promote nên load trùng rồi ghi đè slot vừa nạp
-
-- Vấn đề: caller A miss `_cache.TryGetValue` đúng lúc caller B đang `Promote` (đã `Set` vào cache và gỡ khỏi `_pending`). Khi đó A `GetOrAdd` ra slot MỚI, load lại lần nữa, rồi `Promote` của A `Set` đè slot của B (slot này đã có giá trị).
-- Vị trí: `src/TqkLibrary.Asp.ToolKit.Caching/KeyedStaleWhileRefreshCache.cs:150`, `src/TqkLibrary.Asp.ToolKit.Caching/KeyedStaleWhileRefreshCache.cs:170`
-- Vì sao: tốn một lần load thừa mỗi khi race xảy ra (stampede nhỏ, chỉ quanh lúc key mới vào). Sửa: trong `GetNewAsync`, sau `GetOrAdd` kiểm lại `_cache.TryGetValue` và dùng slot đã có nếu tìm thấy; hoặc dùng `AddOrGet` thay `Set` khi Promote.
-- Ngày ghi: 2026-11-30
-
 ### [Thấp] DispatchQueue không có chế độ tắt êm (drain): việc đang chờ luôn bị huỷ
 
 - Vấn đề: `DisposeAsync` huỷ toàn bộ việc đang chờ và báo huỷ cho việc đang chạy. Không có tuỳ chọn "ngừng nhận việc mới, chạy hết hàng đợi trong X giây". Hành vi này đúng như doc comment, nhưng với việc không chạy lại được (gửi mail, gọi API trả phí) thì việc bị mất khi deploy.
