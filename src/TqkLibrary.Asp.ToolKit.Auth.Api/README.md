@@ -355,15 +355,21 @@ app.MapGet("/admin/me", (ClaimsPrincipal user) => user.Identity!.Name).RequireAu
 - Lifetimes: `ApiAuthOptions.SessionLifetimes` / `MaxSessionLifetime` are the default. `AddTqkSlidingSessionPolicy(scheme, ...)`
   registers a `SlidingSessionPolicy` keyed by the scheme with other lifetimes; it is validated against the global options
   (the lifetimes must stay longer than `SessionTouchInterval`). You can also register your own keyed `SlidingSessionPolicy`
-  subclass. Touch interval, cache lifetime, claim types and the DBSC registration window stay global.
+  subclass. Touch interval, cache lifetime, claim types and the DBSC registration window stay global. The keyed policy is
+  validated when the host starts, so an invalid combination fails the start, not the first request.
+- Custom scheme name: `SessionAccessCache.GetAsync(sessionId, load)` (without a scheme) is pinned to the default scheme
+  `SessionTokenDefaults.AuthenticationScheme`. An app that registered its scheme under another name must call
+  `GetAsync(scheme, sessionId, load)` with that name, otherwise it fills entries the handler of its scheme never reads.
 - Extra claims per scheme: `SessionTokenAuthenticationOptions.OnValidated` runs after the token is accepted, on every
   authenticated request, and may add claims to `context.Identity` (an `IClaimsTransformation` also works but runs for
   every scheme).
 - DBSC: `DeviceKeyRegistrar` stores the key for the scheme that authenticated the caller (the identity's
   `AuthenticationType`), through the `IDeviceKeyStore` keyed by that scheme. The non-keyed store is used only for a scheme
   that also uses the non-keyed `ISessionAccessSource`; a scheme with a keyed source but no keyed store throws, so a token of
-  one scheme never writes into another scheme's table. `RegisterAsync(user, scheme, jwk, alg)` picks the identity of one
-  scheme when the principal carries several.
+  one scheme never writes into another scheme's table (when the container cannot tell whether a scheme has a keyed
+  source, only the default scheme may use the non-keyed store). `RegisterAsync(user, jwk, alg)` takes the FIRST session
+  token identity of the principal: when a principal carries identities of two schemes (both authenticated in one
+  policy) use `RegisterForSchemeAsync(user, scheme, jwk, alg)` to name the scheme.
 - `SessionRejection.AuthenticationScheme` names the scheme that rejected the token; a challenge ignores the rejection of
   another scheme.
 - Auth.Web needs no change: each web host (user site, admin site) is its own process with its own Auth.Web configuration,

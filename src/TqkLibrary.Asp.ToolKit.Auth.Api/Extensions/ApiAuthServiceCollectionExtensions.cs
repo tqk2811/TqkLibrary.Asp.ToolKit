@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using TqkLibrary.Asp.ToolKit.Auth.Api.Interfaces;
 
@@ -70,8 +71,8 @@ namespace TqkLibrary.Asp.ToolKit.Auth.Api.Extensions
         /// <summary>
         /// Gives scheme <paramref name="authenticationScheme"/> its own session lifetimes: registers a
         /// <see cref="SlidingSessionPolicy"/> keyed by the scheme name, built from <see cref="ApiAuthOptions"/> with
-        /// <paramref name="sessionLifetimes"/> and <paramref name="maxSessionLifetime"/> replaced (validated on first use,
-        /// like <see cref="ApiAuthOptions.Validate"/>). The handler uses it for that scheme; resolve the same keyed policy
+        /// <paramref name="sessionLifetimes"/> and <paramref name="maxSessionLifetime"/> replaced (validated at host start,
+        /// like <see cref="ApiAuthOptions.Validate"/>: an invalid combination fails the start instead of the first request). The handler uses it for that scheme; resolve the same keyed policy
         /// at sign-in (<c>[FromKeyedServices("Admin")] SlidingSessionPolicy</c>) to compute the initial expiry. Other
         /// options (touch interval, cache lifetime, claim types) stay global.
         /// </summary>
@@ -87,6 +88,8 @@ namespace TqkLibrary.Asp.ToolKit.Auth.Api.Extensions
                 options.Validate();
                 return new SlidingSessionPolicy(Options.Create(options));
             });
+            // Resolve the policy when the host starts so an invalid combination fails the start, not the first request.
+            services.AddSingleton<IHostedService>(sp => new SlidingSessionPolicyStartupCheck(sp, authenticationScheme));
             return services;
         }
     }

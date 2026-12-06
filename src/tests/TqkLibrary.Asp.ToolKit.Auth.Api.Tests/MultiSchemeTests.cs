@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -329,9 +330,54 @@ namespace TqkLibrary.Asp.ToolKit.Auth.Api.Tests
         [Fact]
         public async Task KeyedPolicy_InvalidAgainstGlobalTouchInterval_Throws()
         {
-            await using var app = await App.StartAsync(s => s.AddTqkSlidingSessionPolicy(Admin, new SessionLifetimes(TimeSpan.FromMinutes(5))));
+            // Validated at host start, not on the first request.
+            await Assert.ThrowsAsync<InvalidOperationException>(
+                () => App.StartAsync(s => s.AddTqkSlidingSessionPolicy(Admin, new SessionLifetimes(TimeSpan.FromMinutes(5)))));
+        }
 
-            Assert.Throws<InvalidOperationException>(() => app.Services.GetRequiredKeyedService<SlidingSessionPolicy>(Admin));
+        [Fact]
+        public async Task CustomSchemeName_SchemeOverloadSharesEntriesWithHandler()
+        {
+            const string Custom = "MyTokens";
+            await using var app = await App.StartAsync(s => s.AddAuthentication().AddTqkSessionToken<AdminSource>(Custom));
+            var now = app.Clock.GetUtcNow().UtcDateTime;
+            var token = app.Admins.SignIn("c-1", now, now.AddDays(1), "u-1");
+
+            using var scope = app.Services.CreateScope();
+            var context = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+            context.Request.Headers.Authorization = "Bearer " + token;
+            Assert.True((await context.AuthenticateAsync(Custom)).Succeeded);
+            Assert.Equal(1, app.Admins.Calls);
+
+            var loads = 0;
+            Task<SessionAccessRecord?> Load(CancellationToken _) { loads++; return Task.FromResult<SessionAccessRecord?>(null); }
+            // The handler cached through the scheme overload: a hit here.
+            Assert.NotNull(await app.Cache.GetAsync(Custom, "c-1", Load));
+            Assert.Equal(0, loads);
+            // The overload without a scheme is the DEFAULT scheme's entry: a miss.
+            Assert.Null(await app.Cache.GetAsync("c-1", Load));
+            Assert.Equal(1, loads);
+        }
+
+        [Fact]
+        public async Task Challenge_IgnoresRejectionOfAnotherScheme()
+        {
+            await using var app = await App.StartAsync();
+            using var scope = app.Services.CreateScope();
+            var context = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+            context.Features.Set(new SessionRejection(SessionRejectionReasons.InvalidToken, "x") { AuthenticationScheme = Admin });
+
+            await context.ChallengeAsync(SessionTokenDefaults.AuthenticationScheme);
+
+            Assert.Equal((int)HttpStatusCode.Unauthorized, context.Response.StatusCode);
+            Assert.Equal("Bearer", context.Response.Headers.WWWAuthenticate.ToString());
+            // Its own rejection still adds the error.
+            // New scope: the handler instance is cached per scope.
+            using var ownScope = app.Services.CreateScope();
+            var own = new DefaultHttpContext { RequestServices = ownScope.ServiceProvider };
+            own.Features.Set(new SessionRejection(SessionRejectionReasons.InvalidToken, "x") { AuthenticationScheme = SessionTokenDefaults.AuthenticationScheme });
+            await own.ChallengeAsync(SessionTokenDefaults.AuthenticationScheme);
+            Assert.Contains("invalid_token", own.Response.Headers.WWWAuthenticate.ToString());
         }
 
         // --- Device key registration ---------------------------------------------------------------------------------
@@ -360,6 +406,9 @@ namespace TqkLibrary.Asp.ToolKit.Auth.Api.Tests
                 _root = services.BuildServiceProvider();
                 _scope = _root.CreateScope();
             }
+
+            public IServiceProvider Provider => _scope.ServiceProvider;
+            public SessionAccessCache Cache => _scope.ServiceProvider.GetRequiredService<SessionAccessCache>();
 
             public DeviceKeyRegistrar Registrar => _scope.ServiceProvider.GetRequiredService<DeviceKeyRegistrar>();
 
@@ -401,13 +450,51 @@ namespace TqkLibrary.Asp.ToolKit.Auth.Api.Tests
             Assert.Empty(f.UserStore.Calls);
         }
 
+        /// <summary>Hides <see cref="IServiceProviderIsKeyedService"/> (and optionally keyed support) of the wrapped provider.</summary>
+        private sealed class HidingProvider(IServiceProvider inner, bool keyedSupported) : IServiceProvider, IKeyedServiceProvider
+        {
+            public object? GetService(Type serviceType)
+                => serviceType == typeof(IServiceProviderIsKeyedService) ? null : inner.GetService(serviceType);
+
+            public object? GetKeyedService(Type serviceType, object? serviceKey)
+                => keyedSupported ? ((IKeyedServiceProvider)inner).GetKeyedService(serviceType, serviceKey)
+                    : throw new InvalidOperationException("keyed services are not supported");
+
+            public object GetRequiredKeyedService(Type serviceType, object? serviceKey)
+                => GetKeyedService(serviceType, serviceKey) ?? throw new InvalidOperationException("no service");
+        }
+
+        private static DeviceKeyRegistrar NewRegistrar(RegistrarFixture f, bool keyedSupported)
+            => new(new HidingProvider(f.Provider, keyedSupported), f.Cache, Microsoft.Extensions.Options.Options.Create(new ApiAuthOptions()), TimeProvider.System);
+
+        [Fact]
+        public async Task DeviceKey_KeyedSourceWithoutKeyedStore_Throws_EvenWhenIsKeyedServiceIsHidden()
+        {
+            using var f = new RegistrarFixture(adminStore: false);
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() => NewRegistrar(f, keyedSupported: true).RegisterAsync(SessionUser(Admin), EcJwk(), "ES256"));
+            Assert.Empty(f.UserStore.Calls);
+        }
+
+        [Fact]
+        public async Task DeviceKey_KeyedDetectionImpossible_RefusesNonDefaultScheme_AllowsDefault()
+        {
+            using var f = new RegistrarFixture(adminStore: false);
+            var registrar = NewRegistrar(f, keyedSupported: false);
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() => registrar.RegisterAsync(SessionUser(Admin), EcJwk(), "ES256"));
+            Assert.Empty(f.UserStore.Calls);
+            Assert.Equal(DeviceKeyRegistrationResult.Registered, await registrar.RegisterAsync(SessionUser(SessionTokenDefaults.AuthenticationScheme), EcJwk(), "ES256"));
+            Assert.Equal(["s-1"], f.UserStore.Calls);
+        }
+
         [Fact]
         public async Task DeviceKey_ExplicitScheme_OtherSchemeIdentity_NoSession()
         {
             using var f = new RegistrarFixture();
 
             Assert.Equal(DeviceKeyRegistrationResult.NoSession,
-                await f.Registrar.RegisterAsync(SessionUser(SessionTokenDefaults.AuthenticationScheme), Admin, EcJwk(), "ES256"));
+                await f.Registrar.RegisterForSchemeAsync(SessionUser(SessionTokenDefaults.AuthenticationScheme), Admin, EcJwk(), "ES256"));
             Assert.Empty(f.AdminStore.Calls);
             Assert.Empty(f.UserStore.Calls);
         }

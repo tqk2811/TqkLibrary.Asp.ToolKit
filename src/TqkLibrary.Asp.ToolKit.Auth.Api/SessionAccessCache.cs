@@ -77,7 +77,9 @@ namespace TqkLibrary.Asp.ToolKit.Auth.Api
 
         /// <summary>
         /// <see cref="GetAsync(string, string, Func{CancellationToken, Task{SessionAccessRecord}}, CancellationToken)"/> of
-        /// the default scheme (<see cref="SessionTokenDefaults.AuthenticationScheme"/>).
+        /// the default scheme (<see cref="SessionTokenDefaults.AuthenticationScheme"/>) ONLY. An app that registered its
+        /// scheme under a custom name must call the scheme overload with that name: entries stored by this overload are
+        /// NOT the entries the handler of the custom scheme reads, so they never share cache entries or invalidations by scheme.
         /// </summary>
         public Task<SessionAccessRecord?> GetAsync(string sessionId,
             Func<CancellationToken, Task<SessionAccessRecord?>> load, CancellationToken cancellationToken = default)

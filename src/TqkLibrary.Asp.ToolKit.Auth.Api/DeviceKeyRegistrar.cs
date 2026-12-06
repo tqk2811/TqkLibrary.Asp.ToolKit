@@ -75,10 +75,10 @@ namespace TqkLibrary.Asp.ToolKit.Auth.Api
 
         /// <summary>
         /// <see cref="RegisterAsync(ClaimsPrincipal, string, string, CancellationToken)"/> restricted to the identity issued
-        /// by <paramref name="authenticationScheme"/> (when the principal carries identities of several session token
-        /// schemes); <see cref="DeviceKeyRegistrationResult.NoSession"/> when that scheme did not authenticate the caller.
+        /// by <paramref name="authenticationScheme"/>. Use it when the principal carries identities of several session token
+        /// schemes (the overload without a scheme takes the first one); <see cref="DeviceKeyRegistrationResult.NoSession"/> when that scheme did not authenticate the caller.
         /// </summary>
-        public Task<DeviceKeyRegistrationResult> RegisterAsync(ClaimsPrincipal user, string authenticationScheme, string publicKeyJwk, string algorithm,
+        public Task<DeviceKeyRegistrationResult> RegisterForSchemeAsync(ClaimsPrincipal user, string authenticationScheme, string publicKeyJwk, string algorithm,
             CancellationToken cancellationToken = default)
         {
             ArgumentException.ThrowIfNullOrEmpty(authenticationScheme);
@@ -120,13 +120,39 @@ namespace TqkLibrary.Asp.ToolKit.Auth.Api
         /// </summary>
         private IDeviceKeyStore ResolveStore(string scheme)
         {
-            if (_services.GetKeyedService<IDeviceKeyStore>(scheme) is { } keyed)
+            var keyedSupported = TryGetKeyed<IDeviceKeyStore>(scheme, out var keyed);
+            if (keyed is not null)
                 return keyed;
+            // Is there a keyed source for this scheme? Ask the container first, then try to resolve it (works on any keyed-capable container).
             var isKeyed = _services.GetService<IServiceProviderIsKeyedService>();
-            if (isKeyed is not null && isKeyed.IsKeyedService(typeof(ISessionAccessSource), scheme))
+            var hasKeyedSource = isKeyed?.IsKeyedService(typeof(ISessionAccessSource), scheme) == true;
+            if (!hasKeyedSource && keyedSupported)
+            {
+                TryGetKeyed<ISessionAccessSource>(scheme, out var keyedSource);
+                hasKeyedSource = keyedSource is not null;
+            }
+            if (hasKeyedSource)
                 throw new InvalidOperationException("Scheme '" + scheme + "' has a keyed ISessionAccessSource but no IDeviceKeyStore keyed by the same name: register one (AddKeyedScoped<IDeviceKeyStore, ...>(\"" + scheme + "\")).");
+            // Keyed sources cannot be detected: only the default scheme is known to use the non-keyed (default) table.
+            if (isKeyed is null && !keyedSupported && !string.Equals(scheme, SessionTokenDefaults.AuthenticationScheme, StringComparison.Ordinal))
+                throw new InvalidOperationException("Scheme '" + scheme + "' cannot be checked for a keyed ISessionAccessSource (the service provider does not support keyed services), so the non-keyed IDeviceKeyStore is refused for it.");
             return _services.GetService<IDeviceKeyStore>()
                 ?? throw new InvalidOperationException("Device key registration requires an IDeviceKeyStore service registered by the app.");
+        }
+
+        /// <summary>False when the container does not support keyed services (<paramref name="service"/> is then null).</summary>
+        private bool TryGetKeyed<T>(string key, out T? service) where T : class
+        {
+            try
+            {
+                service = _services.GetKeyedService<T>(key);
+                return true;
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException)
+            {
+                service = null;
+                return false;
+            }
         }
 
         /// <summary>The authenticated identity issued by a scheme whose handler is <see cref="SessionTokenAuthenticationHandler"/>.</summary>

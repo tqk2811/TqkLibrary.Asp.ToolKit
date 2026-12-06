@@ -351,13 +351,19 @@ app.MapGet("/admin/me", (ClaimsPrincipal user) => user.Identity!.Name).RequireAu
 - Thời hạn: `ApiAuthOptions.SessionLifetimes` / `MaxSessionLifetime` là mặc định. `AddTqkSlidingSessionPolicy(scheme, ...)`
   đăng ký một `SlidingSessionPolicy` keyed theo scheme với thời hạn khác; nó được kiểm cùng tuỳ chọn chung (thời hạn phải
   dài hơn `SessionTouchInterval`). Cũng có thể tự đăng ký lớp con `SlidingSessionPolicy` keyed. Chu kỳ ghi hạn, thời gian
-  cache, loại claim và cửa sổ đăng ký DBSC vẫn dùng chung.
+  cache, loại claim và cửa sổ đăng ký DBSC vẫn dùng chung. Policy keyed được kiểm khi host khởi động, nên cấu hình sai làm
+  host không khởi động được thay vì lỗi ở request đầu tiên.
+- Tên scheme tuỳ chỉnh: `SessionAccessCache.GetAsync(sessionId, load)` (không có scheme) gắn cứng với scheme mặc định
+  `SessionTokenDefaults.AuthenticationScheme`. App đăng ký scheme dưới tên khác phải gọi `GetAsync(scheme, sessionId, load)`
+  với đúng tên đó, nếu không sẽ nạp vào các entry mà handler của scheme mình không bao giờ đọc.
 - Thêm claim theo scheme: `SessionTokenAuthenticationOptions.OnValidated` chạy sau khi token hợp lệ, ở mọi request đã xác
   thực, và được thêm claim vào `context.Identity` (`IClaimsTransformation` cũng được nhưng chạy cho mọi scheme).
 - DBSC: `DeviceKeyRegistrar` lưu khoá cho đúng scheme đã xác thực người gọi (`AuthenticationType` của identity), qua
   `IDeviceKeyStore` keyed theo scheme đó. Store không keyed chỉ dùng cho scheme cũng dùng `ISessionAccessSource` không
   keyed; scheme có source keyed mà thiếu store keyed thì ném lỗi, nên token của scheme này không bao giờ ghi vào bảng của
-  scheme khác. `RegisterAsync(user, scheme, jwk, alg)` chọn identity của một scheme khi principal mang nhiều identity.
+  scheme khác. `RegisterAsync(user, jwk, alg)` lấy identity session token ĐẦU TIÊN của principal: khi một principal mang identity của hai scheme (cùng
+  được xác thực trong một policy) hãy dùng `RegisterForSchemeAsync(user, scheme, jwk, alg)` để chỉ rõ scheme. Khi container không
+  cho biết scheme có source keyed hay không thì chỉ scheme mặc định được dùng store không keyed.
 - `SessionRejection.AuthenticationScheme` cho biết scheme nào đã từ chối token; challenge bỏ qua rejection của scheme khác.
 - Auth.Web không cần sửa: mỗi web host (site user, site admin) là một process với cấu hình Auth.Web riêng, còn API phân
   biệt token theo scheme của endpoint.
