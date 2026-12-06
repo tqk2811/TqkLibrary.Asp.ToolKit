@@ -17,7 +17,7 @@ namespace TqkLibrary.Asp.ToolKit.Auth.Api.Models
         /// compares it ordinally with the id in the token and treats any other spelling as an unknown session (invalid
         /// token, nothing cached under it). A store that matches ids loosely (<c>Guid.TryParse</c> accepting braces,
         /// dashes or upper case; a case-insensitive SQL collation) would otherwise create aliases of one session that
-        /// escape <see cref="SessionAccessCache.InvalidateSession"/> and per-session limits keyed on the id. The
+        /// escape <see cref="SessionAccessCache.InvalidateSession(string, string)"/> and per-session limits keyed on the id. The
         /// <see cref="ApiAuthOptions.SessionIdClaimType"/> claim always carries this canonical id.
         /// </summary>
         public required string SessionId { get; init; }
@@ -78,7 +78,7 @@ namespace TqkLibrary.Asp.ToolKit.Auth.Api.Models
         /// Adds the claim <see cref="ApiAuthOptions.DeviceKeyJwkClaimType"/>, so the app's <c>me</c> endpoint can return it
         /// (see <see cref="Extensions.DeviceBindingClaimsPrincipalExtensions.GetDeviceBinding"/>): the API is the single
         /// source of truth for the key, the web front end does not keep it in its cookie. Removing a key must invalidate the
-        /// session cache (<see cref="SessionAccessCache.InvalidateSession"/>).
+        /// session cache (<see cref="SessionAccessCache.InvalidateSession(string, string)"/>).
         /// </summary>
         public string? DevicePublicKeyJwk { get; init; }
 

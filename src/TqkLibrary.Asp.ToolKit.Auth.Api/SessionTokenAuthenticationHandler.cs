@@ -33,6 +33,12 @@ namespace TqkLibrary.Asp.ToolKit.Auth.Api
     /// A request without a bearer token gets no result (other schemes may run). A rejected token fails with a
     /// <see cref="SessionRejection"/> stored in <c>HttpContext.Features</c> (see
     /// <see cref="SessionTokenAuthenticationOptions.OnChallenge"/>). The token is never logged.
+    /// <para>
+    /// Several schemes (each with its own session table) can run in one process: <see cref="ISessionAccessSource"/> and
+    /// <see cref="SlidingSessionPolicy"/> are resolved keyed by the scheme name first (fallback: the non-keyed service),
+    /// and the cache and touch throttle are partitioned by scheme. A token of one scheme is looked up only in that
+    /// scheme's source. Optional <see cref="SessionTokenAuthenticationOptions.OnValidated"/> adds claims per scheme.
+    /// </para>
     /// </summary>
     public sealed class SessionTokenAuthenticationHandler : AuthenticationHandler<SessionTokenAuthenticationOptions>
     {
@@ -72,9 +78,11 @@ namespace TqkLibrary.Asp.ToolKit.Auth.Api
             if (!SessionTokenCodec.TryParse(token, out var sessionId, out var secret))
                 return Reject(SessionRejectionReasons.InvalidToken, "The session token is malformed.");
 
-            var source = Context.RequestServices.GetRequiredService<ISessionAccessSource>();
+            // Per scheme (own session table): the source keyed by the scheme name wins over the non-keyed one.
+            var source = Context.RequestServices.GetKeyedService<ISessionAccessSource>(Scheme.Name)
+                ?? Context.RequestServices.GetRequiredService<ISessionAccessSource>();
             var aborted = Context.RequestAborted;
-            var access = await _cache.GetAsync(sessionId, ct => LoadCanonicalAsync(source, sessionId, ct), aborted).ConfigureAwait(false);
+            var access = await _cache.GetAsync(Scheme.Name, sessionId, ct => LoadCanonicalAsync(source, sessionId, ct), aborted).ConfigureAwait(false);
             if (access is null)
             {
                 // Unknown session (or an alias spelling of one): spend the same hashing time as a wrong secret, answer the same way.
@@ -95,13 +103,17 @@ namespace TqkLibrary.Asp.ToolKit.Auth.Api
             var createdAt = ToUtc(access.CreatedAt);
             var expiresAt = ToUtc(access.ExpiresAt);
             var lastAccessAt = access.LastAccessAt is { } last ? ToUtc(last) : (DateTime?)null;
-            var nextExpiry = expiresAt <= utcNow ? null : _policy.GetNextExpiry(createdAt, utcNow, access.IsPersistent);
+            var policy = Context.RequestServices.GetKeyedService<SlidingSessionPolicy>(Scheme.Name) ?? _policy;
+            var nextExpiry = expiresAt <= utcNow ? null : policy.GetNextExpiry(createdAt, utcNow, access.IsPersistent);
             if (nextExpiry is not { } next)
                 return Reject(SessionRejectionReasons.Expired, "The session has expired.");
 
             await TouchIfDueAsync(source, sessionId, access, lastAccessAt ?? createdAt, now, next).ConfigureAwait(false);
 
-            return AuthenticateResult.Success(new AuthenticationTicket(CreatePrincipal(sessionId, access), Scheme.Name));
+            var principal = CreatePrincipal(sessionId, access);
+            if (Options.OnValidated is { } onValidated)
+                await onValidated(new SessionTokenValidatedContext(Context, Scheme, (ClaimsIdentity)principal.Identity!, access)).ConfigureAwait(false);
+            return AuthenticateResult.Success(new AuthenticationTicket(principal, Scheme.Name));
         }
 
         /// <summary>
@@ -127,6 +139,9 @@ namespace TqkLibrary.Asp.ToolKit.Auth.Api
             // 401 by this header, so it must be present even when the hook writes its own body and handles the response.
             // RFC 6750: no error parameter when the request carried no token.
             var rejection = Context.Features.Get<SessionRejection>();
+            // Another session token scheme's rejection (multi-scheme policy) is not this scheme's.
+            if (rejection?.AuthenticationScheme is { } rejectedBy && !string.Equals(rejectedBy, Scheme.Name, StringComparison.Ordinal))
+                rejection = null;
             Response.StatusCode = StatusCodes.Status401Unauthorized;
             // Append, not overwrite: in a multi-scheme policy the challenges of the other schemes must stay.
             Response.Headers.Append(HeaderNames.WWWAuthenticate, rejection is null ? "Bearer" : "Bearer error=\"invalid_token\"");
@@ -149,7 +164,7 @@ namespace TqkLibrary.Asp.ToolKit.Auth.Api
             if (utcNow - lastAccessAt < interval)
                 return;
             var throttle = Context.RequestServices.GetRequiredService<SessionTouchThrottle>();
-            if (!throttle.TryBegin(sessionId, now, interval))
+            if (!throttle.TryBegin(Scheme.Name, sessionId, now, interval))
                 return;
             try
             {
@@ -160,11 +175,11 @@ namespace TqkLibrary.Asp.ToolKit.Auth.Api
             catch (Exception ex)
             {
                 // The session is still valid until its stored expiry: do not fail the request.
-                throttle.Failed(sessionId, now + (interval < MaxTouchRetryDelay ? interval : MaxTouchRetryDelay));
+                throttle.Failed(Scheme.Name, sessionId, now + (interval < MaxTouchRetryDelay ? interval : MaxTouchRetryDelay));
                 Logger.LogWarning(ex, "Could not extend the expiry of session {SessionId}.", sessionId);
                 return;
             }
-            _cache.TryUpdate(sessionId, access with { LastAccessAt = utcNow, ExpiresAt = nextExpiry });
+            _cache.TryUpdate(Scheme.Name, sessionId, access with { LastAccessAt = utcNow, ExpiresAt = nextExpiry });
         }
 
         /// <summary>The record's times are UTC by contract: Unspecified is taken as UTC, Local is converted.</summary>
@@ -203,7 +218,7 @@ namespace TqkLibrary.Asp.ToolKit.Auth.Api
 
         private AuthenticateResult Reject(string? reason, string message)
         {
-            Context.Features.Set(new SessionRejection(reason, message));
+            Context.Features.Set(new SessionRejection(reason, message) { AuthenticationScheme = Scheme.Name });
             return AuthenticateResult.Fail(message);
         }
     }
