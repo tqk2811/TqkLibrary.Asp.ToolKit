@@ -90,13 +90,22 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch
                 ApplicationHttpContent.CreateRequest(x.Part.Method, x.Part.PathAndQuery, x.Part.Headers, x.Part.Content, x.Part.DisposeContent))));
             RequestBuilder request = _api.CreateRequest()
                 .WithUrl(_batchPath, HttpMethod.Post)
-                .WithBody(content)
+                .WithBody(content, dispose: false) // still being sent while the response streams back: BatchResult disposes it
                 .WithHeader("Accept", BatchWireConstants.MultipartMixed + ", application/json")
                 .WithCompletionOption(HttpCompletionOption.ResponseHeadersRead);
             if (ContinueOnError is bool continueOnError)
                 request.WithHeader(BatchWireConstants.ContinueOnErrorHeader, continueOnError ? "true" : "false");
 
-            HttpResponseMessage response = await request.ExecuteAsync(cancellationToken).ConfigureAwait(false);
+            HttpResponseMessage response;
+            try
+            {
+                response = await request.ExecuteAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch
+            {
+                content.Dispose();
+                throw;
+            }
             try
             {
                 if (!response.IsSuccessStatusCode)
@@ -122,7 +131,7 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch
                 }
 
                 Stream stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-                BatchResult result = new(response, stream, boundary, order);
+                BatchResult result = new(response, content, stream, boundary, order);
                 foreach (BatchItemHandle handle in order) handle.Result = result;
                 await result.ReadJsonItemsAsync(cancellationToken).ConfigureAwait(false);
                 return result;
@@ -130,6 +139,7 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch
             catch
             {
                 response.Dispose();
+                content.Dispose();
                 throw;
             }
         }

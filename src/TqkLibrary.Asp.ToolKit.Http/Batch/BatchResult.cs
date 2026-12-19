@@ -14,6 +14,7 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch
     public sealed class BatchResult : IAsyncDisposable, IDisposable
     {
         readonly HttpResponseMessage _response;
+        readonly HttpContent _requestContent;
         readonly Stream _stream;
         readonly MultipartMixedReader _reader;
         readonly List<BatchItemHandle> _order;
@@ -22,9 +23,10 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch
         Exception? _fault;
         bool _disposed;
 
-        internal BatchResult(HttpResponseMessage response, Stream stream, string boundary, List<BatchItemHandle> order)
+        internal BatchResult(HttpResponseMessage response, HttpContent requestContent, Stream stream, string boundary, List<BatchItemHandle> order)
         {
             _response = response;
+            _requestContent = requestContent;
             _stream = stream;
             _reader = new MultipartMixedReader(stream, boundary);
             _order = order;
@@ -153,6 +155,7 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch
             _disposed = true;
             _stream.Dispose();
             _response.Dispose();
+            _requestContent.Dispose();
         }
 
         public async ValueTask DisposeAsync()
@@ -161,6 +164,7 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch
             _disposed = true;
             await _stream.DisposeAsync().ConfigureAwait(false);
             _response.Dispose();
+            _requestContent.Dispose();
         }
     }
 }
