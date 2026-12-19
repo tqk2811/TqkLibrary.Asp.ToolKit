@@ -1,0 +1,53 @@
+using Microsoft.AspNetCore.Http;
+
+namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Options
+{
+    /// <summary>Options of <c>UseTqkBatch</c>.</summary>
+    public sealed class TqkBatchOptions
+    {
+        /// <summary>Path of the batch endpoint. Default <c>/api/$batch</c> (the client default <c>api/$batch</c> under the app base).</summary>
+        public PathString Path { get; set; } = "/" + TqkLibrary.Asp.ToolKit.Http.Batch.Wire.BatchWireConstants.DefaultBatchPath;
+
+        /// <summary>
+        /// Most items in one batch; default 20. Items are read one by one (nothing is buffered), so the batch has
+        /// already started answering when an extra item arrives: every item past the limit gets 413
+        /// <c>BATCH_TOO_LARGE</c> instead of being run.
+        /// </summary>
+        public int MaxItems { get; set; } = 20;
+
+        /// <summary>
+        /// Most body bytes of one item (uploads included); reading past it fails the item with 413
+        /// <c>BATCH_TOO_LARGE</c>. Default 30 MiB (Kestrel's default request limit). Null: no item limit. The whole
+        /// batch request is still bound by the server request limit, see <see cref="MaxRequestBodySize"/>.
+        /// Part heads are limited to 64 KiB by the wire reader.
+        /// </summary>
+        public long? MaxPartBodySize { get; set; } = 30L * 1024 * 1024;
+
+        /// <summary>
+        /// When set, the batch request's <c>IHttpMaxRequestBodySizeFeature</c> limit is changed to it (null in the
+        /// option keeps the server limit). Use it to allow batches larger than the server default.
+        /// </summary>
+        public long? MaxRequestBodySize { get; set; }
+
+        /// <summary>
+        /// Headers of the batch request copied to every item (a part header of the same name wins). Default:
+        /// <c>Authorization</c>, <c>Cookie</c>, <c>Accept-Language</c>, <c>Accept</c>, <c>User-Agent</c>.
+        /// </summary>
+        public ISet<string> InheritedHeaders { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "Authorization", "Cookie", "Accept-Language", "Accept", "User-Agent",
+        };
+
+        /// <summary>
+        /// Item paths (without leading <c>/</c>, relative to the app base) must start with one of these; empty allows
+        /// every path. Default <c>api/</c>. Other items get 403 <c>BATCH_PATH_NOT_ALLOWED</c>.
+        /// </summary>
+        public IList<string> AllowedPathPrefixes { get; } = new List<string> { "api/" };
+
+        /// <summary>
+        /// Default when the request has no <c>X-Batch-Continue-On-Error</c> header. True (default): every item runs.
+        /// False: after the first item with status 400 or more, the rest get 424 <c>BATCH_ITEM_SKIPPED</c>.
+        /// </summary>
+        public bool ContinueOnError { get; set; } = true;
+    }
+}
