@@ -15,6 +15,10 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch
     /// JSON items added later. JSON items are read during <see cref="SendAsync"/>; stream items are read from the
     /// connection one after another, in wire order.
     /// </para>
+    /// <para>
+    /// One identity per batch: every item runs as the batch request (its bearer token, <c>Authorization</c> and
+    /// <c>Cookie</c>); items never carry their own. Use separate batches for different users.
+    /// </para>
     /// Not thread-safe; a builder is sent once. Items are NOT atomic: nothing is rolled back when one fails.
     /// For plain concurrency, await normal calls with <c>Task.WhenAll</c> instead (HTTP/2 multiplexes them).
     /// </summary>
@@ -44,13 +48,18 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch
         /// <param name="request">Request built by the same client.</param>
         /// <param name="id">Item id, unique in the batch; default is the next free 1-based position.</param>
         /// <exception cref="InvalidOperationException">Already sent, or the request has no url/method.</exception>
-        /// <exception cref="ArgumentException">Duplicate id, or a request of another client.</exception>
+        /// <exception cref="ArgumentException">
+        /// Duplicate id, a request of another client, or a request whose <c>Authorization</c>/<c>Cookie</c> header
+        /// differs from the batch request's own (items share the batch identity).
+        /// </exception>
         public BatchItemHandle Add(RequestBuilder request, string? id = null)
         {
             ArgumentNullException.ThrowIfNull(request);
             if (IsSent) throw new InvalidOperationException("The batch was already sent.");
             if (!ReferenceEquals(request.BaseApi, _api))
                 throw new ArgumentException("The request was built by another client.", nameof(request));
+            CheckIdentity(request, "Authorization", (_api.Bearer ?? _api._httpClient.DefaultRequestHeaders.Authorization)?.ToString());
+            CheckIdentity(request, "Cookie", _api._httpClient.DefaultRequestHeaders.TryGetValues("Cookie", out IEnumerable<string>? cookies) ? string.Join("; ", cookies) : null);
             if (id is null)
             {
                 // Next free position number: an explicit id may already use it.
@@ -67,6 +76,19 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch
             _ids.Add(id);
             _items.Add(handle);
             return handle;
+        }
+
+        internal static bool IsIdentityHeader(string name)
+            => string.Equals(name, "Authorization", StringComparison.OrdinalIgnoreCase) || string.Equals(name, "Cookie", StringComparison.OrdinalIgnoreCase);
+
+        // An item header equal to the batch's own is dropped (ToBatchPart never copies it); a different one would mean another user.
+        static void CheckIdentity(RequestBuilder request, string header, string? batchValue)
+        {
+            string? value = request.GetHeader(header);
+            if (value is not null && !string.Equals(value, batchValue, StringComparison.Ordinal))
+                throw new ArgumentException(
+                    $"The request has its own '{header}' header: batch items share the identity of the batch request. Send a separate batch per user.",
+                    nameof(request));
         }
 
         /// <summary>

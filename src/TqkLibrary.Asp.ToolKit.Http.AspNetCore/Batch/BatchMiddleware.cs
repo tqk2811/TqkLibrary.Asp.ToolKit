@@ -29,10 +29,23 @@ namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Batch
             typeof(IHttpRequestLifetimeFeature), typeof(IConnectionItemsFeature),
         };
 
+        /// <summary>
+        /// Identity headers: always inherited from the batch request and refused in a part, so every item of a
+        /// batch runs as the batch caller (one identity per batch).
+        /// </summary>
+        static readonly string[] IdentityHeaders = { "Authorization", "Cookie" };
+
+        // Hop-by-hop and transport headers of the batch connection; a part cannot set them for its item.
+        static readonly HashSet<string> HopByHopHeaders = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "Host", "Connection", "Transfer-Encoding", "Expect", "Upgrade", "Keep-Alive", "TE", "Trailer",
+        };
+
         readonly RequestDelegate _next;
         readonly IServiceScopeFactory _scopeFactory;
         readonly ILogger<BatchMiddleware> _logger;
         readonly TqkBatchOptions _options;
+        readonly HashSet<string> _inheritedHeaders;
 
         public BatchMiddleware(RequestDelegate next, IServiceScopeFactory scopeFactory, ILogger<BatchMiddleware> logger, TqkBatchOptions options)
         {
@@ -42,6 +55,8 @@ namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Batch
             _options = options ?? throw new ArgumentNullException(nameof(options));
             if (!_options.Path.HasValue) throw new ArgumentException("The batch path must not be empty.", nameof(options));
             if (_options.MaxItems <= 0) throw new ArgumentException("MaxItems must be positive.", nameof(options));
+            _inheritedHeaders = new HashSet<string>(_options.InheritedHeaders, StringComparer.OrdinalIgnoreCase);
+            _inheritedHeaders.UnionWith(IdentityHeaders);
         }
 
         public Task InvokeAsync(HttpContext context)
@@ -139,12 +154,17 @@ namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Batch
                 {
                     int query = line.PathAndQuery.IndexOf('?');
                     string rawPath = query < 0 ? line.PathAndQuery : line.PathAndQuery.Substring(0, query);
-                    PathString path = PathString.FromUriComponent("/" + rawPath);
-                    string relative = path.Value!.TrimStart('/');
-                    if (path.Equals(_options.Path, StringComparison.OrdinalIgnoreCase))
+                    string? targetError = ValidateTarget(head.StartLine);
+                    PathString path = targetError is null ? PathString.FromUriComponent("/" + rawPath) : default;
+                    string relative = path.Value?.TrimStart('/') ?? string.Empty;
+                    if (targetError is not null)
+                        status = await WriteItemErrorAsync(writer, envelope, id, itemRequestId, StatusCodes.Status400BadRequest, ApiErrorCodes.ValidationFailed, targetError, aborted);
+                    else if (head.Headers.Any(x => IdentityHeaders.Contains(x.Key, StringComparer.OrdinalIgnoreCase)))
+                        status = await WriteItemErrorAsync(writer, envelope, id, itemRequestId, StatusCodes.Status400BadRequest, ApiErrorCodes.ValidationFailed,
+                            "Batch items share the identity of the batch request: remove the Authorization and Cookie headers from the item (send a separate batch per user).", aborted);
+                    else if (path.Equals(_options.Path, StringComparison.OrdinalIgnoreCase))
                         status = await WriteItemErrorAsync(writer, envelope, id, itemRequestId, StatusCodes.Status400BadRequest, ApiErrorCodes.BatchNestedNotAllowed, "A batch item cannot be a batch.", aborted);
-                    else if (_options.AllowedPathPrefixes.Count > 0
-                        && !_options.AllowedPathPrefixes.Any(x => relative.StartsWith(x.TrimStart('/'), StringComparison.OrdinalIgnoreCase)))
+                    else if (_options.AllowedPathPrefixes.Count > 0 && !_options.AllowedPathPrefixes.Any(x => IsUnderPrefix(relative, x)))
                         status = await WriteItemErrorAsync(writer, envelope, id, itemRequestId, StatusCodes.Status403Forbidden, ApiErrorCodes.BatchPathNotAllowed, $"Path '/{relative}' is not allowed in a batch.", aborted);
                     else
                     {
@@ -171,15 +191,16 @@ namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Batch
             HeaderDictionary headers = new();
             foreach (KeyValuePair<string, StringValues> header in outer.Request.Headers)
             {
-                if (_options.InheritedHeaders.Contains(header.Key)) headers[header.Key] = header.Value;
+                if (_inheritedHeaders.Contains(header.Key)) headers[header.Key] = header.Value;
             }
-            headers["Host"] = outer.Request.Headers.Host;
             HashSet<string> fromPart = new(StringComparer.OrdinalIgnoreCase);
             foreach (KeyValuePair<string, string> header in head.Headers)
             {
+                if (HopByHopHeaders.Contains(header.Key) || header.Key.StartsWith("Proxy-", StringComparison.OrdinalIgnoreCase)) continue;
                 // A part header replaces the inherited one; repeated part headers add values.
                 headers[header.Key] = fromPart.Add(header.Key) ? new StringValues(header.Value) : StringValues.Concat(headers[header.Key], header.Value);
             }
+            headers["Host"] = outer.Request.Headers.Host;
 
             features.Set<IHttpRequestFeature>(new HttpRequestFeature
             {
@@ -239,6 +260,37 @@ namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Batch
                     _logger.LogError(callbackError, "OnCompleted callback of batch item failed. RequestId: {RequestId}", itemRequestId);
             }
             return response.StatusCode;
+        }
+
+        /// <summary>
+        /// Null when the request target is a plain origin-form path, otherwise why it is refused: absolute-form or
+        /// <c>//</c> targets, backslashes, <c>.</c>/<c>..</c> segments and encoded dots, slashes or backslashes
+        /// could escape the allowed path prefixes once the path is normalized.
+        /// </summary>
+        static string? ValidateTarget(string startLine)
+        {
+            string target = startLine.Split(' ')[1];
+            int query = target.IndexOf('?');
+            string rawPath = query < 0 ? target : target.Substring(0, query);
+            if (!rawPath.StartsWith('/') || rawPath.StartsWith("//", StringComparison.Ordinal))
+                return "Invalid batch item path: the target must be a path starting with a single '/'.";
+            if (rawPath.Contains('\\') || rawPath.Contains("%2e", StringComparison.OrdinalIgnoreCase)
+                || rawPath.Contains("%2f", StringComparison.OrdinalIgnoreCase) || rawPath.Contains("%5c", StringComparison.OrdinalIgnoreCase))
+                return "Invalid batch item path: backslashes and encoded '.', '/' or '\\' are not allowed.";
+            foreach (string segment in rawPath.Split('/'))
+            {
+                if (segment is "." or "..") return "Invalid batch item path: '.' and '..' segments are not allowed.";
+            }
+            return null;
+        }
+
+        /// <summary>Whether <paramref name="relative"/> is the prefix itself or below it, on a segment boundary.</summary>
+        static bool IsUnderPrefix(string relative, string prefix)
+        {
+            string trimmed = prefix.Trim('/');
+            if (trimmed.Length == 0) return true;
+            return relative.TrimEnd('/').Equals(trimmed, StringComparison.OrdinalIgnoreCase)
+                || relative.StartsWith(trimmed + "/", StringComparison.OrdinalIgnoreCase);
         }
 
         static async Task<int> WriteItemErrorAsync(BatchResponseWriter writer, TqkApiEnvelopeOptions envelope, string id, string itemRequestId,

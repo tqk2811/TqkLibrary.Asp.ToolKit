@@ -1,4 +1,7 @@
 using System.Net;
+using System.Text;
+using TqkLibrary.Asp.ToolKit.Http.AspNetCore.Tests.Controllers;
+using TqkLibrary.Asp.ToolKit.Http.Batch.Wire;
 using TqkLibrary.Asp.ToolKit.Http.AspNetCore.Tests.Contracts;
 using TqkLibrary.Asp.ToolKit.Http.AspNetCore.Tests.Infrastructure;
 using TqkLibrary.Asp.ToolKit.Http.Batch;
@@ -19,6 +22,89 @@ namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Tests
 
         static async Task<string> ErrorCodeAsync(Func<Task> read)
             => (await Assert.ThrowsAsync<ApiException<ApiErrorResponse>>(read)).ApiError!.Code;
+
+        /// <summary>Posts raw <c>application/http</c> heads as one batch; returns each item's status and body.</summary>
+        static async Task<List<(int Status, string Body)>> SendRawAsync(TestApp app, params string[] heads)
+        {
+            StringBuilder wire = new();
+            for (int i = 0; i < heads.Length; i++)
+                wire.Append("--b1\r\nContent-Type: application/http; msgtype=request\r\nContent-ID: <").Append(i + 1).Append(">\r\n\r\n").Append(heads[i]).Append("\r\n");
+            wire.Append("--b1--\r\n");
+            ByteArrayContent content = new(Encoding.ASCII.GetBytes(wire.ToString()));
+            content.Headers.TryAddWithoutValidation("Content-Type", "multipart/mixed; boundary=b1");
+            using HttpResponseMessage response = await app.Api.CreateRequest().WithUrlPost("api/$batch", content).WithCheckStatusCode(false).ExecuteAsync();
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            MultipartMixedReader reader = new(await response.Content.ReadAsStreamAsync(), MultipartMixedWriter.GetBoundary(response.Content.Headers.ContentType!.ToString()));
+            List<(int, string)> items = new();
+            while (await reader.ReadNextSectionAsync() is MultipartMixedSection section)
+            {
+                ApplicationHttpHead head = await ApplicationHttpReader.ReadHeadAsync(section.Body);
+                using StreamReader body = new(section.Body);
+                items.Add((head.ParseStatusLine().StatusCode, await body.ReadToEndAsync()));
+            }
+            return items;
+        }
+
+        [Fact]
+        public async Task UnsafeTargets_Rejected()
+        {
+            await using TestApp app = await TestApp.StartAsync();
+            string[] targets =
+            {
+                "/api/../health", "/api/./products/1", "/api/%2e%2e/health", "/api/products%2F1", "/api%5Cproducts/1",
+                "/api\\products/1", "//api/products/1", "http://evil/api/products/1",
+            };
+            List<(int Status, string Body)> items = await SendRawAsync(app, targets.Select(x => $"GET {x} HTTP/1.1\r\n\r\n").ToArray());
+            Assert.All(items, x => Assert.Equal(400, x.Status));
+            Assert.All(items, x => Assert.Contains(ApiErrorCodes.ValidationFailed, x.Body));
+        }
+
+        [Fact]
+        public async Task PathPrefix_MatchesOnSegmentBoundary()
+        {
+            await using TestApp app = await TestApp.StartAsync(o =>
+            {
+                o.AllowedPathPrefixes.Clear();
+                o.AllowedPathPrefixes.Add("/api/products");
+            });
+            List<(int Status, string Body)> items = await SendRawAsync(app,
+                "GET /api/products-admin HTTP/1.1\r\n\r\n", "GET /api/products/1 HTTP/1.1\r\n\r\n");
+            Assert.Equal(403, items[0].Status);
+            Assert.Contains(ApiErrorCodes.BatchPathNotAllowed, items[0].Body);
+            Assert.Equal(200, items[1].Status);
+        }
+
+        [Fact]
+        public async Task PartIdentityHeaders_Rejected()
+        {
+            await using TestApp app = await TestApp.StartAsync();
+            List<(int Status, string Body)> items = await SendRawAsync(app,
+                "GET /api/products/secret HTTP/1.1\r\nAuthorization: Bearer good\r\n\r\n",
+                "GET /api/products/1 HTTP/1.1\r\nCookie: a=1\r\n\r\n");
+            Assert.All(items, x => Assert.Equal(400, x.Status));
+            Assert.All(items, x => Assert.Contains("identity of the batch request", x.Body));
+        }
+
+        [Fact]
+        public async Task IdentityHeaders_InheritedEvenWhenRemovedFromOptions()
+        {
+            await using TestApp app = await TestApp.StartAsync(o => o.InheritedHeaders.Clear());
+            app.Api.SetBearerToken("good");
+            BatchBuilder batch = app.Api.Batch();
+            BatchResultHandle<string> allowed = batch.Add(Get(app, "api/products/secret")).As<string>();
+            await using (await batch.SendAsync())
+                Assert.Equal("alice", allowed.GetResult());
+        }
+
+        [Fact]
+        public async Task PartHopByHopAndHostHeaders_Ignored()
+        {
+            await using TestApp app = await TestApp.StartAsync(null, typeof(EchoController));
+            List<(int Status, string Body)> items = await SendRawAsync(app,
+                "GET /api/echo/headers HTTP/1.1\r\nHost: evil\r\nConnection: close\r\nExpect: 100-continue\r\nUpgrade: websocket\r\nProxy-Authorization: x\r\nX-Part: 1\r\n\r\n");
+            Assert.Equal(200, items[0].Status);
+            Assert.Contains("Host=localhost;Connection=;Expect=;Upgrade=;Proxy-Authorization=;Accept-Language=;X-Part=1", items[0].Body);
+        }
 
         [Fact]
         public async Task JsonItems_SuccessValidationAndNotFound()

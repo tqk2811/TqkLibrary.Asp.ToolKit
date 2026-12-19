@@ -32,6 +32,13 @@ namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Options
         /// <summary>
         /// Headers of the batch request copied to every item (a part header of the same name wins). Default:
         /// <c>Authorization</c>, <c>Cookie</c>, <c>Accept-Language</c>, <c>Accept</c>, <c>User-Agent</c>.
+        /// <para>
+        /// <c>Authorization</c> and <c>Cookie</c> are ALWAYS inherited, even when removed from this set: a batch has
+        /// one identity, the batch caller's. A part that carries its own <c>Authorization</c> or <c>Cookie</c> fails
+        /// with 400 <c>VALIDATION_FAILED</c>; send a separate batch per user. The other entries are free to change.
+        /// Part headers never replace <c>Host</c> or hop-by-hop headers (<c>Connection</c>, <c>Transfer-Encoding</c>,
+        /// <c>Expect</c>, <c>Upgrade</c>, <c>Keep-Alive</c>, <c>TE</c>, <c>Trailer</c>, <c>Proxy-*</c>).
+        /// </para>
         /// </summary>
         public ISet<string> InheritedHeaders { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {

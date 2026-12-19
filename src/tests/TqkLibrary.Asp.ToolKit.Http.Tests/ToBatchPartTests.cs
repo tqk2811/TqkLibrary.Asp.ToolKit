@@ -56,5 +56,25 @@ namespace TqkLibrary.Asp.ToolKit.Http.Tests
         [Fact]
         public void NoUrl_Throws()
             => Assert.Throws<InvalidOperationException>(() => _api.CreateRequest().ToBatchPart("1"));
+    
+        [Fact]
+        public void IdentityHeaders_NotCopied()
+        {
+            BatchRequestPart part = _api.CreateRequest().WithUrlGet("api/x")
+                .WithHeader("Authorization", "Bearer a").WithHeader("Cookie", "c=1").WithHeader("X-Keep", "1").ToBatchPart("1");
+            Assert.Equal("X-Keep", Assert.Single(part.Headers).Key);
+        }
+
+        [Fact]
+        public void BatchAdd_OwnAuthorizationDifferentFromBatch_Throws()
+        {
+            using TestApi api = new(new FakeHandler(HttpStatusCode.OK, "{}"));
+            api.SetBearerToken("mine");
+            Batch.BatchBuilder batch = api.Batch();
+            Assert.Throws<ArgumentException>(() => batch.Add(api.CreateRequest().WithUrlGet("api/x").WithHeader("Authorization", "Bearer other")));
+            Assert.Throws<ArgumentException>(() => batch.Add(api.CreateRequest().WithUrlGet("api/x").WithHeader("Cookie", "c=1")));
+            // The same identity as the batch is accepted and dropped from the part.
+            Assert.Empty(batch.Add(api.CreateRequest().WithUrlGet("api/x").WithHeader("Authorization", "Bearer mine")).Part.Headers);
+        }
     }
 }

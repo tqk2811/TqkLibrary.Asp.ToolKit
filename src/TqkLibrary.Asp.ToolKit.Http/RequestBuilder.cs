@@ -35,6 +35,9 @@ namespace TqkLibrary.Asp.ToolKit.Http
 
         internal BaseApi BaseApi => _baseApi;
 
+        /// <summary>Header value set with <c>WithHeader</c>, null when absent.</summary>
+        internal string? GetHeader(string name) => _headers.TryGetValue(name, out string? value) ? value : null;
+
         Dictionary<string, string> _headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         HttpMethod? _method = null;
         Uri? _uri = null;
@@ -254,7 +257,8 @@ sec-ch-ua-form-factors:
         /// <see cref="HttpClient.BaseAddress"/> (query included), headers and the body. A streamed body (any content that is not
         /// a buffered <see cref="ByteArrayContent"/>: <see cref="StreamContent"/>, multipart...) makes it a stream item
         /// (<see cref="BatchRequestPart.IsStreamBody"/>), which a batch moves to its end.
-        /// The client bearer token is not copied: the batch request itself carries it.
+        /// The client bearer token and the <c>Authorization</c>/<c>Cookie</c> headers are not copied: every item of a
+        /// batch shares the identity of the batch request itself.
         /// </summary>
         /// <exception cref="InvalidOperationException">No url/method, or an absolute url outside <see cref="HttpClient.BaseAddress"/>.</exception>
         public BatchRequestPart ToBatchPart(string id)
@@ -280,7 +284,7 @@ sec-ch-ua-form-factors:
                 Id = id,
                 Method = _method.Method,
                 PathAndQuery = path,
-                Headers = _headers.ToList(),
+                Headers = _headers.Where(x => !Batch.BatchBuilder.IsIdentityHeader(x.Key)).ToList(),
                 Content = _jsonBody is not null
                     ? new StringContent(_jsonBody, Encoding.UTF8, "application/json")
                     : _httpContent,
