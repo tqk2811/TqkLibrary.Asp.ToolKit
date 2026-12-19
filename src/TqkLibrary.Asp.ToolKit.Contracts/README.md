@@ -31,7 +31,7 @@ Rules:
 - Default binding: name in the route template → route; complex type on POST/PUT/PATCH → body; otherwise → query.
   Override with `[ApiFromRoute]`, `[ApiFromQuery]`, `[ApiFromBody]`, `[ApiFromHeader(name?)]`. At most one body, none on GET.
 - A method template starting with `/` ignores the `[ApiRoute]` prefix.
-- `Task<Stream>` / `Task<byte[]>` are single-call only: `ApiOperation.IsBatchable` is false and batching them is an error.
+- `Task<Stream>` results (`ApiOperation.IsStreamResult`) and `Stream` body parameters (`HasStreamBody`, default body on POST/PUT/PATCH) are stream items: in a batch they move to the end and are read forward-only.
 
 `ApiContractReader.Default.GetOperations(typeof(IProductApi))` returns the validated operations (`ApiOperation`)
 and throws `ApiContractException` when a rule is broken. `ApiBindingRules` and `ApiRouteTemplate` hold the rules.

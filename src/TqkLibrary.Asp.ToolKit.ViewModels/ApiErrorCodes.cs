@@ -25,7 +25,5 @@ namespace TqkLibrary.Asp.ToolKit.ViewModels
         public const string BatchPathNotAllowed = "BATCH_PATH_NOT_ALLOWED";
         /// <summary>A batch item was not run because an earlier item failed and continueOnError is false.</summary>
         public const string BatchItemSkipped = "BATCH_ITEM_SKIPPED";
-        /// <summary>A batch item request or response is not JSON (file/stream endpoints cannot be batched).</summary>
-        public const string BatchItemNotJson = "BATCH_ITEM_NOT_JSON";
     }
 }

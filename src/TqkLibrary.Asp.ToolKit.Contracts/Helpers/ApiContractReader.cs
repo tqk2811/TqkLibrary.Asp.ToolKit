@@ -99,7 +99,8 @@ namespace TqkLibrary.Asp.ToolKit.Contracts.Helpers
                 RouteTemplate = template,
                 SuccessStatusCode = method.GetCustomAttribute<ApiStatusCodeAttribute>()?.StatusCode ?? 200,
                 ResultType = resultType,
-                IsBatchable = resultType is null || !(typeof(Stream).IsAssignableFrom(resultType) || resultType == typeof(byte[])),
+                IsStreamResult = resultType is not null && typeof(Stream).IsAssignableFrom(resultType),
+                HasStreamBody = bodies.Count == 1 && typeof(Stream).IsAssignableFrom(bodies[0].Parameter.ParameterType),
                 Parameters = parameters,
             };
         }

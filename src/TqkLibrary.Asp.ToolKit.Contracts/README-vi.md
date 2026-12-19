@@ -15,7 +15,7 @@ Luật:
 - Binding mặc định: tên có trong route template → route; kiểu phức tạp ở POST/PUT/PATCH → body; còn lại → query.
   Đổi bằng `[ApiFromRoute]`, `[ApiFromQuery]`, `[ApiFromBody]`, `[ApiFromHeader(name?)]`. Tối đa một body, GET không có body.
 - Template của method bắt đầu bằng `/` thì bỏ prefix của `[ApiRoute]`.
-- `Task<Stream>` / `Task<byte[]>` chỉ gọi đơn: `ApiOperation.IsBatchable` là false, đưa vào batch là lỗi.
+- Kết quả `Task<Stream>` (`ApiOperation.IsStreamResult`) và tham số body kiểu `Stream` (`HasStreamBody`, mặc định là body ở POST/PUT/PATCH) là item stream: trong batch bị dời xuống cuối và đọc tuần tự.
 
 `ApiContractReader.Default.GetOperations(typeof(IProductApi))` trả các operation đã kiểm, ném `ApiContractException`
 khi vi phạm luật. Thiết kế: [ContractHttpDesign-vi.md](../../Docs/designs/ContractHttpDesign-vi.md).

@@ -22,10 +22,15 @@ namespace TqkLibrary.Asp.ToolKit.Contracts.Models
         public Type? ResultType { get; init; }
 
         /// <summary>
-        /// False when the result is a stream or raw bytes (<c>Task&lt;Stream&gt;</c>, <c>Task&lt;byte[]&gt;</c>): such
-        /// operations are allowed as single calls only and must not be put into a batch.
+        /// True when the result is a stream (<c>Task&lt;Stream&gt;</c>): a download. In a batch it is a stream item
+        /// (moved to the end, read forward-only).
         /// </summary>
-        public bool IsBatchable { get; init; } = true;
+        public bool IsStreamResult { get; init; }
+
+        /// <summary>
+        /// True when the body parameter is a <see cref="Stream"/>: an upload. In a batch it is a stream item.
+        /// </summary>
+        public bool HasStreamBody { get; init; }
 
         public required IReadOnlyList<ApiOperationParameter> Parameters { get; init; }
     }

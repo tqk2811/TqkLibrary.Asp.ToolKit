@@ -24,6 +24,7 @@ namespace TqkLibrary.Asp.ToolKit.Contracts.Tests
             [ApiDelete("{productId}")] Task DeleteAsync([ApiFromRoute("productId")] int id, [ApiFromQuery("hard")] bool permanent);
             [ApiGet("{id}/file")] Task<Stream> DownloadAsync(int id);
             [ApiPost("/api/other")] Task<byte[]> RawAsync([ApiFromBody] string text);
+            [ApiPut("{id}/file")] Task UploadAsync(int id, Stream content);
         }
 
         public interface INoAttribute { Task DoAsync(); }
@@ -48,7 +49,7 @@ namespace TqkLibrary.Asp.ToolKit.Contracts.Tests
             Assert.Equal(typeof(ProductDto), op.ResultType);
             Assert.Equal(ApiParameterSource.Route, Source(op, "id"));
             Assert.Equal(ApiParameterSource.Ignored, Source(op, "cancellationToken"));
-            Assert.True(op.IsBatchable);
+            Assert.False(op.IsStreamResult);
             Assert.Equal(200, op.SuccessStatusCode);
         }
 
@@ -91,11 +92,15 @@ namespace TqkLibrary.Asp.ToolKit.Contracts.Tests
         }
 
         [Fact]
-        public void StreamAndBytesResults_AreNotBatchable()
+        public void StreamResultsAndBodies_AreFlagged()
         {
-            Assert.False(Op(nameof(IProductApi.DownloadAsync)).IsBatchable);
+            Assert.True(Op(nameof(IProductApi.DownloadAsync)).IsStreamResult);
+            ApiOperation upload = Op(nameof(IProductApi.UploadAsync));
+            Assert.True(upload.HasStreamBody);
+            Assert.Equal(ApiParameterSource.Body, Source(upload, "content"));
             ApiOperation raw = Op(nameof(IProductApi.RawAsync));
-            Assert.False(raw.IsBatchable);
+            Assert.False(raw.IsStreamResult);
+            Assert.False(raw.HasStreamBody);
             Assert.Equal("api/other", raw.RouteTemplate);
             Assert.Equal(ApiParameterSource.Body, raw.Parameters[0].Source);
         }

@@ -23,7 +23,7 @@ All types live in the `TqkLibrary.Asp.ToolKit.ViewModels` namespace.
 | `ApiError` | `{ code, message, details, retryable, fields }`; `Create(code, message, details?)` |
 | `FieldError` | `{ field, code, params, message }`: `field` is the client path (`items[0].name`) |
 | `PagedResult<T>` | `{ items, page, pageSize, total, totalPages }`; `Create(items, page, pageSize, total)` |
-| `ApiErrorCodes` | `VALIDATION_FAILED`, `INTERNAL_ERROR`, `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `CONFLICT`, `FIELD_REQUIRED`, `FIELD_INVALID_VALUE`, `FIELD_INVALID_FORMAT`, `FIELD_OUT_OF_RANGE`, `FIELD_TOO_LONG`, `FIELD_TOO_SHORT`, `BATCH_TOO_LARGE`, `BATCH_NESTED_NOT_ALLOWED`, `BATCH_PATH_NOT_ALLOWED`, `BATCH_ITEM_SKIPPED`, `BATCH_ITEM_NOT_JSON` |
+| `ApiErrorCodes` | `VALIDATION_FAILED`, `INTERNAL_ERROR`, `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `CONFLICT`, `FIELD_REQUIRED`, `FIELD_INVALID_VALUE`, `FIELD_INVALID_FORMAT`, `FIELD_OUT_OF_RANGE`, `FIELD_TOO_LONG`, `FIELD_TOO_SHORT`, `BATCH_TOO_LARGE`, `BATCH_NESTED_NOT_ALLOWED`, `BATCH_PATH_NOT_ALLOWED`, `BATCH_ITEM_SKIPPED` |
 
 `totalPages` is 0 when `pageSize` is not positive (no divide by zero).
 
