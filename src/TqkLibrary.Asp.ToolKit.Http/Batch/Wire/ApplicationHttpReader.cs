@@ -5,13 +5,18 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch.Wire
     /// <summary>Reads the head of an <c>application/http</c> message from a part stream, leaving the body unread.</summary>
     public static class ApplicationHttpReader
     {
-        const int MaxHeadLength = 64 * 1024;
+        /// <summary>Most bytes of a head (start line and headers).</summary>
+        public const int MaxHeadLength = 64 * 1024;
 
-        /// <exception cref="FormatException">No complete head, or longer than 64 KiB.</exception>
+        /// <summary>Most header lines of a head.</summary>
+        public const int MaxHeaderCount = 100;
+
+        /// <exception cref="FormatException">No complete head, longer than 64 KiB or more than 100 headers.</exception>
         public static async Task<ApplicationHttpHead> ReadHeadAsync(Stream stream, CancellationToken cancellationToken = default)
         {
             ArgumentNullException.ThrowIfNull(stream);
-            // Byte by byte so nothing of the body is consumed; heads are small and the part stream is buffered.
+            // Byte by byte so nothing of the body is consumed; heads are small, and a MultipartMixedReader part
+            // stream is buffered and resumes its delimiter search, so this stays linear in the head size.
             List<byte> head = new(512);
             byte[] one = new byte[1];
             while (true)
@@ -40,6 +45,7 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch.Wire
                 if (lines[i].Length == 0) continue;
                 int colon = lines[i].IndexOf(':');
                 if (colon <= 0) throw new FormatException($"Invalid header line '{lines[i]}'.");
+                if (headers.Count >= MaxHeaderCount) throw new FormatException("application/http head has too many headers.");
                 headers.Add(new(lines[i].Substring(0, colon).Trim(), lines[i].Substring(colon + 1).Trim()));
             }
             return new ApplicationHttpHead(lines[0], headers);

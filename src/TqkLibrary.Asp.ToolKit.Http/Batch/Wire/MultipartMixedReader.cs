@@ -5,16 +5,30 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch.Wire
     /// <summary>
     /// Forward-only reader of a <c>multipart/mixed</c> stream. Part bodies are streamed, not buffered: read each
     /// <see cref="MultipartMixedSection.Body"/> before asking for the next part (the rest is skipped otherwise).
-    /// Not thread-safe.
+    /// A delimiter counts only at the start of a line (after CRLF, or at the very start of the body) and when it is
+    /// followed by <c>--</c>, a space, a tab or CRLF. Part header blocks are limited to
+    /// <see cref="MaxPartHeaderCount"/> lines and <see cref="MaxPartHeaderBytes"/> bytes. Not thread-safe.
     /// </summary>
     public sealed class MultipartMixedReader
     {
         const int MaxLineLength = 16 * 1024;
+
+        /// <summary>Most header lines of one part.</summary>
+        public const int MaxPartHeaderCount = 100;
+
+        /// <summary>Most bytes of one part header block.</summary>
+        public const int MaxPartHeaderBytes = 16 * 1024;
+
+        enum Tail { Valid, Invalid, NeedMore }
+
         readonly Stream _stream;
         readonly byte[] _delimiter;
         readonly byte[] _buffer = new byte[64 * 1024];
         int _start;
         int _end;
+        // No delimiter starts in [_start, _scanPos): searches resume there, so reading a body in small pieces scans
+        // every byte about once instead of rescanning the whole buffered window on each read.
+        int _scanPos;
         bool _eof;
         bool _started;
         bool _finished;
@@ -28,6 +42,9 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch.Wire
             // A delimiter is CRLF + "--" + boundary; the CRLF before it belongs to the delimiter, not the body.
             _delimiter = Encoding.ASCII.GetBytes("\r\n--" + boundary);
         }
+
+        /// <summary>Bytes compared while looking for delimiters (test hook for the linear scan).</summary>
+        internal long ScannedBytes { get; private set; }
 
         /// <summary>Next part, or null after the close delimiter.</summary>
         /// <exception cref="FormatException">Malformed multipart body.</exception>
@@ -53,13 +70,18 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch.Wire
                 _finished = true;
                 return null;
             }
-            await ReadLineAsync(cancellationToken).ConfigureAwait(false);
+            string padding = await ReadLineAsync(cancellationToken).ConfigureAwait(false);
+            if (padding.AsSpan().Trim(" \t").Length != 0) throw new FormatException("multipart/mixed delimiter line has extra characters.");
 
             List<KeyValuePair<string, string>> headers = new();
+            int headerBytes = 0;
             while (true)
             {
                 string line = await ReadLineAsync(cancellationToken).ConfigureAwait(false);
                 if (line.Length == 0) break;
+                headerBytes += line.Length + 2;
+                if (headers.Count >= MaxPartHeaderCount || headerBytes > MaxPartHeaderBytes)
+                    throw new FormatException("multipart/mixed part headers are too large.");
                 int colon = line.IndexOf(':');
                 if (colon <= 0) throw new FormatException($"Invalid part header line '{line}'.");
                 headers.Add(new(line.Substring(0, colon).Trim(), line.Substring(colon + 1).Trim()));
@@ -72,19 +94,70 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch.Wire
         async Task SkipPreambleAsync(CancellationToken cancellationToken)
         {
             // The first delimiter may start the body without the leading CRLF.
-            ReadOnlyMemory<byte> first = _delimiter.AsMemory(2);
+            int bare = _delimiter.Length - 2;
+            await EnsureAsync(bare + 2, cancellationToken).ConfigureAwait(false);
+            if (_buffer.AsSpan(_start, _end - _start).StartsWith(_delimiter.AsSpan(2)) && GetTail(_start + bare) == Tail.Valid)
+            {
+                _start += bare;
+                return;
+            }
             while (true)
             {
-                int index = _buffer.AsSpan(_start, _end - _start).IndexOf(first.Span);
-                if (index >= 0)
+                int found = FindDelimiter();
+                if (found >= 0)
                 {
-                    _start += index + first.Length;
+                    _start = found + _delimiter.Length;
                     return;
                 }
                 if (_eof) throw new FormatException("multipart/mixed body has no boundary line.");
-                _start = Math.Max(_start, _end - first.Length);
+                // The preamble is ignored: drop what was scanned so a long preamble cannot fill the buffer.
+                _start = _scanPos;
                 await FillAsync(cancellationToken).ConfigureAwait(false);
             }
+        }
+
+        /// <summary>
+        /// Buffer index of the next valid delimiter, or -1 when there is none yet (then <see cref="_scanPos"/> marks
+        /// where a delimiter may still begin once more bytes arrive).
+        /// </summary>
+        int FindDelimiter()
+        {
+            while (true)
+            {
+                int from = Math.Max(_start, _scanPos);
+                int index = _buffer.AsSpan(from, _end - from).IndexOf(_delimiter);
+                if (index < 0)
+                {
+                    ScannedBytes += _end - from;
+                    _scanPos = Math.Max(from, _end - (_delimiter.Length - 1));
+                    return -1;
+                }
+                ScannedBytes += index + _delimiter.Length;
+                int position = from + index;
+                switch (GetTail(position + _delimiter.Length))
+                {
+                    case Tail.Invalid:
+                        _scanPos = position + 1;
+                        continue;
+                    case Tail.NeedMore:
+                        _scanPos = position;
+                        return -1;
+                    default:
+                        _scanPos = position;
+                        return position;
+                }
+            }
+        }
+
+        /// <summary>Whether the bytes at <paramref name="index"/> (right after a boundary) end a delimiter.</summary>
+        Tail GetTail(int index)
+        {
+            if (index >= _end) return _eof ? Tail.Valid : Tail.NeedMore;
+            byte c = _buffer[index];
+            if (c == ' ' || c == '\t' || c == '\r') return Tail.Valid;
+            if (c != '-') return Tail.Invalid;
+            if (index + 1 >= _end) return _eof ? Tail.Invalid : Tail.NeedMore;
+            return _buffer[index + 1] == '-' ? Tail.Valid : Tail.Invalid;
         }
 
         internal async ValueTask<int> ReadBodyAsync(Memory<byte> destination, CancellationToken cancellationToken)
@@ -99,26 +172,37 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch.Wire
             }
         }
 
+        internal int ReadBody(Span<byte> destination)
+        {
+            if (!_sectionOpen || destination.Length == 0) return 0;
+            while (true)
+            {
+                int taken = TakeBody(destination, out bool needMore);
+                if (!needMore) return taken;
+                if (_eof) throw new FormatException("multipart/mixed body is not closed.");
+                Fill();
+            }
+        }
+
         int TakeBody(Span<byte> destination, out bool needMore)
         {
             needMore = false;
-            ReadOnlySpan<byte> available = _buffer.AsSpan(_start, _end - _start);
-            int index = available.IndexOf(_delimiter);
-            if (index == 0)
+            int found = FindDelimiter();
+            if (found == _start)
             {
                 _start += _delimiter.Length;
                 _sectionOpen = false;
                 return 0;
             }
-            // Bytes that cannot be the start of a delimiter are safe to hand out.
-            int safe = index > 0 ? index : available.Length - (_delimiter.Length - 1);
+            // Bytes before the delimiter (or before where one could still begin) are safe to hand out.
+            int safe = (found >= 0 ? found : _scanPos) - _start;
             if (safe <= 0)
             {
                 needMore = true;
                 return 0;
             }
             int count = Math.Min(safe, destination.Length);
-            available.Slice(0, count).CopyTo(destination);
+            _buffer.AsSpan(_start, count).CopyTo(destination);
             _start += count;
             return count;
         }
@@ -148,16 +232,30 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch.Wire
 
         async Task FillAsync(CancellationToken cancellationToken)
         {
+            Compact();
+            int read = await _stream.ReadAsync(_buffer.AsMemory(_end), cancellationToken).ConfigureAwait(false);
+            if (read == 0) _eof = true;
+            _end += read;
+        }
+
+        void Fill()
+        {
+            Compact();
+            int read = _stream.Read(_buffer.AsSpan(_end));
+            if (read == 0) _eof = true;
+            _end += read;
+        }
+
+        void Compact()
+        {
             if (_start > 0)
             {
                 Buffer.BlockCopy(_buffer, _start, _buffer, 0, _end - _start);
                 _end -= _start;
+                _scanPos = Math.Max(0, _scanPos - _start);
                 _start = 0;
             }
             if (_end == _buffer.Length) throw new FormatException("multipart/mixed reader buffer is full.");
-            int read = await _stream.ReadAsync(_buffer.AsMemory(_end), cancellationToken).ConfigureAwait(false);
-            if (read == 0) _eof = true;
-            _end += read;
         }
 
         sealed class SectionStream : Stream
@@ -166,6 +264,8 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch.Wire
 
             public SectionStream(MultipartMixedReader reader) => _reader = reader;
 
+            MultipartMixedReader Reader => _reader ?? throw new ObjectDisposedException(nameof(SectionStream), "The next part was already read.");
+
             public override bool CanRead => true;
             public override bool CanSeek => false;
             public override bool CanWrite => false;
@@ -173,13 +273,15 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch.Wire
             public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
 
             public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
-                => (_reader ?? throw new ObjectDisposedException(nameof(SectionStream), "The next part was already read.")).ReadBodyAsync(buffer, cancellationToken);
+                => Reader.ReadBodyAsync(buffer, cancellationToken);
 
             public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
                 => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
 
-            public override int Read(byte[] buffer, int offset, int count)
-                => ReadAsync(buffer, offset, count, CancellationToken.None).GetAwaiter().GetResult();
+            // Synchronous all the way down (the source stream's own Read), never sync-over-async.
+            public override int Read(Span<byte> buffer) => Reader.ReadBody(buffer);
+
+            public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
 
             public override void Flush() { }
             public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
