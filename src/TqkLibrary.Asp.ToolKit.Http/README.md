@@ -59,6 +59,50 @@ await using Stream stream = await file.OpenAsync(ct);   // bound to the connecti
   `Batch.Wire` (`ApplicationHttpContent`, `MultipartMixedWriter`, `MultipartMixedReader`, `ApplicationHttpReader`) is
   the streaming wire format shared with the server.
 
+### Generated contract client
+
+The package ships a source generator (no extra package). Declare a partial client class for a contract interface
+(attributes from `TqkLibrary.Asp.ToolKit.Contracts`, shared with the server controller):
+
+```csharp
+[ApiRoute("api/products")]
+public interface IProductApi
+{
+    [ApiGet("{id}")] Task<ProductDto> GetAsync(int id, CancellationToken cancellationToken = default);
+    [ApiPost, ApiStatusCode(201)] Task<ProductDto> CreateAsync(CreateProductRequest request);
+    [ApiDelete("{id}")] Task DeleteAsync(int id);
+    [ApiGet("{id}/file")] Task<Stream> DownloadAsync(int id);
+}
+
+[GenerateApiClient(typeof(IProductApi))]            // TqkLibrary.Asp.ToolKit.Http.Attributes
+public partial class ProductClient : BaseApi        // any BaseApi subclass, e.g. Integration's ApiBase
+{
+    public ProductClient(HttpClient httpClient) : base(httpClient) { }
+}
+
+ProductDto p = await client.GetAsync(1, ct);        // generated IProductApi implementation
+
+BatchBuilder batch = client.Batch();                // generated request factories: same name without "Async"
+BatchResultHandle<ProductDto> get = batch.Add(client.Requests.Get(1));
+BatchVoidResultHandle delete = batch.Add(client.Requests.Delete(2));
+BatchStreamHandle file = batch.Add(client.Requests.Download(3));   // moved to the end of the batch
+await using BatchResult result = await batch.SendAsync(ct);
+```
+
+- Binding follows the contract rules: route values (escaped; `{*path}` keeps `/`; `{id?}` may be null), query
+  (collections repeat the key, null skipped), `[ApiFromHeader]`, one JSON body or a `Stream` body (the caller keeps
+  owning the stream). `CancellationToken` is passed to the call.
+- `client.Requests.Xxx(...)` returns `ApiRequest<T>` / `ApiVoidRequest` / `ApiStreamRequest` (namespace `Requests`):
+  `ExecuteAsync(ct)` sends it alone, `batch.Add(request)` (`Requests.Helpers.ApiRequestBatchExtensions`) returns the
+  typed handle, `request.Builder` adds headers before sending.
+- A method the class already declares with the same signature is not generated (its factory still is). Several
+  `[GenerateApiClient]` on one class implement several contracts; inherited interfaces are implemented too.
+- Contract mistakes are compile errors `TQKHTTP001`-`TQKHTTP009` (same rules as `ApiContractReader`); limits of the
+  generated client: `TQKHTTP010` (`Task<Stream>` only, not a subtype), `TQKHTTP011` (complex query/header/route
+  parameter), `TQKHTTP012` (ref/out), `TQKHTTP013`-`015` (class must be partial, derive from `BaseApi`, top-level,
+  non-generic), `TQKHTTP016` (custom HTTP method attribute).
+- `Task<T>` with `data` missing throws `ApiException` for reference types (value types get `default`).
+
 ## Links
 
 - Source and issues: [https://github.com/tqk2811/TqkLibrary.Asp.ToolKit](https://github.com/tqk2811/TqkLibrary.Asp.ToolKit)

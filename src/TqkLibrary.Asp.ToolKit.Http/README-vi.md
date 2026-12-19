@@ -11,4 +11,6 @@ Client HTTP cho envelope của `TqkLibrary.Asp.ToolKit.ViewModels`, thay cho gó
 - Batch `multipart/mixed`: `api.Batch()` → `Add(request)` → `.As<T>()` / `.AsResponse<T>()` / `.AsVoid()` / `.AsStream()` → `SendAsync()` trả `BatchResult` (phải dispose) → `GetResult()` / `GetResultAsync()` / `OpenAsync()`.
   Item stream (body không phải JSON hoặc `AsStream()`) bị dời xuống cuối batch; đọc tuần tự, stream trước phải đọc hết hoặc dispose rồi mới đọc item sau.
 
+- Generator client contract (đi kèm gói, không cần gói riêng): `[GenerateApiClient(typeof(IProductApi))] public partial class ProductClient : BaseApi { ctor }` → generator cài interface (route escape, query kể cả collection, header, body JSON hoặc `Stream`, `CancellationToken`) và thêm `client.Requests.Get(1)` trả `ApiRequest<T>` / `ApiVoidRequest` / `ApiStreamRequest`: `ExecuteAsync()` gửi riêng, `batch.Add(request)` trả handle đúng kiểu (method stream tự dời xuống cuối batch). Method lớp đã tự viết cùng chữ ký thì không sinh. Sai luật contract báo lỗi biên dịch `TQKHTTP001`-`016`.
+
 Ví dụ đầy đủ ở README tiếng Anh; thiết kế ở [ContractHttpDesign-vi.md](../../Docs/designs/ContractHttpDesign-vi.md).

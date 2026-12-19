@@ -37,7 +37,7 @@ gọi, batch request và HTTP/2. Người đọc: người viết/duy trì các 
   thứ tự chạy, một lượt qua pipeline (auth, rate limit).
 - Ngoài phạm vi: phụ thuộc giữa các item (`dependsOn`); ghi backlog.
 - Chia đợt: đợt 1 = `Contracts` + `Http` (client, wire dùng chung) + chuyển `Integration`; đợt 2 = `Http.AspNetCore`
-  (convention + endpoint batch); đợt 3 = `Http.Generator`.
+  (convention + endpoint batch); đợt 3 = `Http.Generator` (đã làm).
 
 ## HTTP/2
 
@@ -111,7 +111,7 @@ Content-Type: application/json; charset=utf-8
 | `Http` | ViewModels, Logging.Abstractions | `BaseApi`, `RequestBuilder`, `UrlBuilder`, `ApiException`, handler cookie/redirect, unwrap envelope, batch client + wire |
 | `Integration` | Http | typed HttpClient factory, download/post, cookie persistence, `ApiBase` |
 | `Http.AspNetCore` (đợt 2) | Contracts, Http (wire), ViewModels.AspNetCore | convention MVC chép route/binding từ interface sang controller, endpoint batch |
-| `Http.Generator` (đợt 3) | netstandard2.0, Roslyn | sinh `XxxClient : BaseApi, IXxx` và `XxxRequests` |
+| `Http.Generator` (đợt 3, đã làm) | netstandard2.0, Roslyn 4.13 | không phải gói riêng: dll nằm trong `analyzers/dotnet/cs` của gói `Http`; cài interface contract lên lớp `partial` và sinh `XxxRequests` |
 
 ## API client (gói `Http`)
 
@@ -154,6 +154,33 @@ Chi tiết dùng và ghi chú host (IIS, Cloudflare) ở [README của gói](../
 - `X-Batch-Continue-On-Error: false` → sau item lỗi đầu tiên, các item còn lại trả 424 `BATCH_ITEM_SKIPPED`.
 - RequestId con: `<batchId>:<itemId>` (đặt cho `GetRequestId()`, `TraceIdentifier` và header `X-Request-Id` của part).
 - **Không atomic**: item đã chạy không rollback khi item sau lỗi.
+
+## Generator client (đợt 3, đã làm: `Http.Generator`)
+
+Chi tiết dùng ở [README của gói Http](../../src/TqkLibrary.Asp.ToolKit.Http/README.md).
+
+- Cách bật (agent chọn theo brief 2026-12-19, chờ user xác nhận): người dùng tự khai báo
+  `[GenerateApiClient(typeof(IXxx))] public partial class XxxClient : BaseApi` (hoặc lớp con của `BaseApi`, vd `ApiBase`
+  của `Integration`) kèm constructor của mình. Lý do: constructor/`HttpClient`/lớp cha do app quyết định, generator
+  không phải đoán. Attribute nằm ở gói `Http` (namespace `Http.Attributes`) vì generator đi cùng gói đó; `Contracts`
+  giữ nguyên không biết gì về client.
+- Lớp phải `partial`, top-level, không generic, kế thừa `BaseApi`. Nhiều attribute trên một lớp = cài nhiều contract;
+  interface cha của contract cũng được cài (mỗi interface dùng `[ApiRoute]` của chính nó).
+- Sinh ra: method public cho mỗi method contract (method lớp đã tự viết cùng tên + kiểu tham số thì bỏ qua), property
+  `Requests` kiểu `XxxClientRequests`; mỗi factory tên = tên method bỏ hậu tố `Async`, tham số = tham số contract trừ
+  `CancellationToken`, trả `ApiRequest<T>` / `ApiVoidRequest` / `ApiStreamRequest` (gói `Http`, namespace `Requests`).
+  `ExecuteAsync(ct)` gửi riêng; `batch.Add(request)` (extension `Requests.Helpers.ApiRequestBatchExtensions`) trả
+  `BatchResultHandle<T>` / `BatchVoidResultHandle` / `BatchStreamHandle`. Method stream cũng có factory (item stream tự
+  dời xuống cuối batch).
+- Gửi đi: route escape từng giá trị (`{*path}` giữ `/`, `{id?}`/`{id=5}` null thì bỏ đoạn), query bằng `UrlBuilder`
+  (collection lặp key, null bỏ qua), header bằng `WithHeader` (collection nối `,`), body JSON (`WithJsonBody`, null thì
+  không gửi body) hoặc `Stream` (`StreamContent` `application/octet-stream`, không dispose stream của người gọi).
+  `ApiStatusCode` không ảnh hưởng client (mọi 2xx là thành công).
+- Luật: `Helpers/ContractReader`, `BindingRules`, `RouteTemplate` của generator cài lại `ApiContractReader`,
+  `ApiBindingRules`, `ApiRouteTemplate`; lỗi luật là diagnostic `TQKHTTP001`-`009` thay cho `ApiContractException`.
+  Giới hạn riêng của client sinh ra: `TQKHTTP010` (chỉ `Task<Stream>`, không nhận lớp con), `TQKHTTP011` (tham số
+  query/header/route kiểu phức tạp: server bind được nhưng client không biết trải thuộc tính), `TQKHTTP012` (ref/out),
+  `TQKHTTP013`-`015` (lớp client), `TQKHTTP016` (attribute HTTP method tự định nghĩa).
 
 ## Luật contract và giới hạn
 
