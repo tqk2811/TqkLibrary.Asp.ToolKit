@@ -37,8 +37,8 @@ public sealed class MyApi(IHttpClientFactory<MyApi> factory) : IMyApi
 ### Clients for the API envelope
 
 For APIs built with `TqkLibrary.Asp.ToolKit.ViewModels.AspNetCore` (success `ApiResponse<T>`, error
-`ApiErrorResponse`), derive from `ApiBase` (a `TqkLibrary.Http` `BaseApi` + `IBaseAddress`; the `HttpClient` is not
-owned) and call the `RequestBuilderApiExtensions` of `TqkLibrary.Asp.ToolKit.Integration.Extensions`:
+`ApiErrorResponse`), derive from `ApiBase` (a `TqkLibrary.Asp.ToolKit.Http` `BaseApi` + `IBaseAddress`; the `HttpClient` is not
+owned) and call the `RequestBuilderApiExtensions` of `TqkLibrary.Asp.ToolKit.Http.Extensions` (moved to the `Http` package in 3.0.0; see its README for batch requests):
 
 - `ExecuteApiAsync<T>()`: returns `data`; throws `ApiException` when the body or `data` is missing. `T` must be a reference type; for value types use `ExecuteApiResponseAsync<T>()` and read `Data`.
 - `ExecuteApiResponseAsync<T>()`: returns the whole `ApiResponse<T>` (`meta`, `requestId`).
@@ -79,8 +79,8 @@ existingContainer.LoadCookies(saved);
 ## Dependencies
 
 Targets net10.0. Depends on `Microsoft.AspNetCore.Http.Extensions`, `Microsoft.Extensions.Configuration`,
-`Microsoft.Extensions.Http`, `Newtonsoft.Json`, `System.Security.Cryptography.Xml`, `TqkLibrary.Http`,
-`TqkLibrary.Utils` and `TqkLibrary.Asp.ToolKit.ViewModels`.
+`Microsoft.Extensions.Http`, `Newtonsoft.Json`, `System.Security.Cryptography.Xml`, `TqkLibrary.Asp.ToolKit.Http`
+and `TqkLibrary.Asp.ToolKit.ViewModels`. Since 3.0.0 no dependency on `TqkLibrary.Http` / `TqkLibrary.Utils`.
 
 ## Links
 

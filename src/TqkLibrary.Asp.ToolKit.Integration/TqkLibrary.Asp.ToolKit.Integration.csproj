@@ -3,20 +3,24 @@
 	<Import Project="..\ProjectBuildProperties.targets" />
 
 	<PropertyGroup>
-		<VersionPrefix>2.0.0</VersionPrefix>
+		<VersionPrefix>3.0.0</VersionPrefix>
 	</PropertyGroup>
 
 	<ItemGroup>
 		<ProjectReference Include="..\TqkLibrary.Asp.ToolKit.ViewModels\TqkLibrary.Asp.ToolKit.ViewModels.csproj" />
+		<ProjectReference Include="..\TqkLibrary.Asp.ToolKit.Http\TqkLibrary.Asp.ToolKit.Http.csproj" />
 	</ItemGroup>
 
-	<!-- The nuspec dependency on ViewModels uses the version ViewModels itself packs as, not this package's version -->
+	<!-- The nuspec dependencies on ViewModels and Http use the version ViewModels itself packs as, not this package's version -->
 	<Target Name="TqkSetViewModelsVersion" AfterTargets="TqkSetVersion" BeforeTargets="GenerateNuspec">
 		<MSBuild Projects="..\TqkLibrary.Asp.ToolKit.ViewModels\TqkLibrary.Asp.ToolKit.ViewModels.csproj" Targets="TqkGetPackageVersion">
 			<Output TaskParameter="TargetOutputs" PropertyName="_TqkViewModelsVersion" />
 		</MSBuild>
+		<MSBuild Projects="..\TqkLibrary.Asp.ToolKit.Http\TqkLibrary.Asp.ToolKit.Http.csproj" Targets="TqkGetPackageVersion">
+			<Output TaskParameter="TargetOutputs" PropertyName="_TqkHttpVersion" />
+		</MSBuild>
 		<PropertyGroup>
-			<NuspecProperties>$(NuspecProperties);viewModelsVersion=$(_TqkViewModelsVersion)</NuspecProperties>
+			<NuspecProperties>$(NuspecProperties);viewModelsVersion=$(_TqkViewModelsVersion);httpVersion=$(_TqkHttpVersion)</NuspecProperties>
 		</PropertyGroup>
 	</Target>
 
@@ -25,8 +29,6 @@
 		<PackageReference Include="Microsoft.Extensions.Configuration" />
 		<PackageReference Include="Microsoft.Extensions.Http" />
 		<PackageReference Include="Newtonsoft.Json" />
-		<PackageReference Include="TqkLibrary.Http" />
-		<PackageReference Include="TqkLibrary.Utils" />
 	</ItemGroup>
 
 </Project>

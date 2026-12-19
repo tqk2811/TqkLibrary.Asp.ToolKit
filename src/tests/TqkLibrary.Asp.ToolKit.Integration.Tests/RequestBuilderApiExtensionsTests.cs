@@ -1,8 +1,8 @@
 using System.Net;
 using System.Text;
-using TqkLibrary.Asp.ToolKit.Integration.Extensions;
+using TqkLibrary.Asp.ToolKit.Http.Exceptions;
+using TqkLibrary.Asp.ToolKit.Http.Extensions;
 using TqkLibrary.Asp.ToolKit.ViewModels;
-using TqkLibrary.Http.Exceptions;
 using Xunit;
 
 namespace TqkLibrary.Asp.ToolKit.Integration.Tests

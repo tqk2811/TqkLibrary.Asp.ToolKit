@@ -1,12 +1,11 @@
 using Newtonsoft.Json;
-using Newtonsoft.Json.Serialization;
-using TqkLibrary.Http;
+using TqkLibrary.Asp.ToolKit.Http;
 
 namespace TqkLibrary.Asp.ToolKit.Integration
 {
     /// <summary>
     /// Base class of clients for APIs using the <c>TqkLibrary.Asp.ToolKit.ViewModels</c> envelope; call endpoints with
-    /// <see cref="Extensions.RequestBuilderApiExtensions"/>.
+    /// <see cref="TqkLibrary.Asp.ToolKit.Http.Extensions.RequestBuilderApiExtensions"/>.
     /// <para>
     /// The <see cref="HttpClient"/> is passed in (typically from an <c>IHttpClientFactory</c>) and is NOT owned: its
     /// handler lifetime is managed by the factory.
@@ -14,7 +13,7 @@ namespace TqkLibrary.Asp.ToolKit.Integration
     /// </summary>
     public abstract class ApiBase : BaseApi, IBaseAddress
     {
-        /// <summary>Uses <see cref="CreateDefaultJsonSerializerSettings"/>.</summary>
+        /// <summary>Uses <see cref="BaseApi.CreateDefaultJsonSerializerSettings"/>.</summary>
         protected ApiBase(HttpClient httpClient)
             : this(httpClient, CreateDefaultJsonSerializerSettings())
         {
@@ -30,15 +29,5 @@ namespace TqkLibrary.Asp.ToolKit.Integration
 
         /// <inheritdoc />
         public Uri? BaseAddress => _httpClient.BaseAddress;
-
-        /// <summary>
-        /// camelCase, nulls ignored. Empty strings are still sent (unlike an ignore-empty-string resolver): otherwise a
-        /// request resetting a field to empty would silently mean "leave unchanged".
-        /// </summary>
-        public static JsonSerializerSettings CreateDefaultJsonSerializerSettings() => new()
-        {
-            ContractResolver = new CamelCasePropertyNamesContractResolver(),
-            NullValueHandling = NullValueHandling.Ignore,
-        };
     }
 }

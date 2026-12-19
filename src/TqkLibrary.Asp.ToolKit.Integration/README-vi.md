@@ -35,8 +35,8 @@ public sealed class MyApi(IHttpClientFactory<MyApi> factory) : IMyApi
 ### Client cho "vỏ" API
 
 Với API dựng bằng `TqkLibrary.Asp.ToolKit.ViewModels.AspNetCore` (thành công là `ApiResponse<T>`, lỗi là
-`ApiErrorResponse`), kế thừa `ApiBase` (`BaseApi` của `TqkLibrary.Http` + `IBaseAddress`; lớp này không sở hữu
-`HttpClient`) rồi gọi các extension `RequestBuilderApiExtensions` trong `TqkLibrary.Asp.ToolKit.Integration.Extensions`:
+`ApiErrorResponse`), kế thừa `ApiBase` (`BaseApi` của `TqkLibrary.Asp.ToolKit.Http` + `IBaseAddress`; lớp này không sở hữu
+`HttpClient`) rồi gọi các extension `RequestBuilderApiExtensions` trong `TqkLibrary.Asp.ToolKit.Http.Extensions` (từ 3.0.0 chuyển sang gói `Http`; batch request xem README của `Http`):
 
 - `ExecuteApiAsync<T>()`: trả về `data`; ném `ApiException` khi thân hoặc `data` rỗng. `T` phải là reference type; với value type dùng `ExecuteApiResponseAsync<T>()` rồi đọc `Data`.
 - `ExecuteApiResponseAsync<T>()`: trả nguyên `ApiResponse<T>` (`meta`, `requestId`).
@@ -77,8 +77,8 @@ existingContainer.LoadCookies(saved);
 ## Phụ thuộc
 
 Target net10.0. Phụ thuộc `Microsoft.AspNetCore.Http.Extensions`, `Microsoft.Extensions.Configuration`,
-`Microsoft.Extensions.Http`, `Newtonsoft.Json`, `System.Security.Cryptography.Xml`, `TqkLibrary.Http`,
-`TqkLibrary.Utils` và `TqkLibrary.Asp.ToolKit.ViewModels`.
+`Microsoft.Extensions.Http`, `Newtonsoft.Json`, `System.Security.Cryptography.Xml`, `TqkLibrary.Asp.ToolKit.Http`
+và `TqkLibrary.Asp.ToolKit.ViewModels`. Từ 3.0.0 không còn phụ thuộc `TqkLibrary.Http` và `TqkLibrary.Utils`.
 
 ## Liên kết
 

@@ -26,8 +26,8 @@ namespace TqkLibrary.Asp.ToolKit.Integration.HttpClients
         /// only DEFAULTS: a later per-client <c>ConfigurePrimaryHttpMessageHandler</c> silently
         /// overrides them, with no warning and no build error. Do not treat this call as a guard
         /// rail — if you need cookies or redirects, add them as per-instance handlers
-        /// (<see cref="T:TqkLibrary.Http.HttpClientHandles.CookieHandler"/> and
-        /// <see cref="T:TqkLibrary.Http.HttpClientHandles.RedirectHandler"/>, in that nesting order)
+        /// (<see cref="T:TqkLibrary.Asp.ToolKit.Http.HttpClientHandles.CookieHandler"/> and
+        /// <see cref="T:TqkLibrary.Asp.ToolKit.Http.HttpClientHandles.RedirectHandler"/>, in that nesting order)
         /// rather than re-enabling them on the pooled primary handler. Note that handlers added with
         /// <c>AddHttpMessageHandler</c> are pooled along with the primary handler, so they cannot
         /// isolate state per user either.
