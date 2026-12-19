@@ -46,6 +46,7 @@ namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Tests.Infrastructure
                             .AddApiContracts();
                         services.AddScoped<ScopedCounter>();
                         services.AddSingleton<DownloadGate>();
+                        services.AddSingleton<ConcurrencyProbe>();
                         services.AddHttpContextAccessor();
                         services.AddAuthentication(TestAuthHandler.SchemeName)
                             .AddScheme<Microsoft.AspNetCore.Authentication.AuthenticationSchemeOptions, TestAuthHandler>(TestAuthHandler.SchemeName, null);

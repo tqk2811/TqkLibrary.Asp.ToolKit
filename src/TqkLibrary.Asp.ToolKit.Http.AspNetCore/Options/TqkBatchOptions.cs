@@ -56,5 +56,37 @@ namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Options
         /// False: after the first item with status 400 or more, the rest get 424 <c>BATCH_ITEM_SKIPPED</c>.
         /// </summary>
         public bool ContinueOnError { get; set; } = true;
+
+        /// <summary>
+        /// Most items running at the same time; default 8. Items are independent and run concurrently, each with its
+        /// own <c>HttpContext</c> and DI scope; an item held at its stream gate does not count.
+        /// </summary>
+        public int MaxConcurrency { get; set; } = 8;
+
+        /// <summary>
+        /// Most stream (download) items held at their gate at once; default 4. When this many are held, the batch
+        /// writes the parts finished so far and streams the held items before starting more items, so later parts
+        /// then come after those downloads.
+        /// </summary>
+        public int MaxPendingStreams { get; set; } = 4;
+
+        /// <summary>
+        /// Longest time a stream item waits at its gate; default 30 s (<see cref="Timeout.InfiniteTimeSpan"/>: no
+        /// limit). Past it the item fails with a 504 <c>INTERNAL_ERROR</c> part (nothing of it was written yet).
+        /// </summary>
+        public TimeSpan PendingStreamTimeout { get; set; } = TimeSpan.FromSeconds(30);
+
+        /// <summary>
+        /// Request body bytes buffered per part; default 64 KiB. A part body that fits is buffered and its item starts
+        /// right away; a longer one is an upload: the item reads the rest from the connection, so the next part is
+        /// read only once the upload body was consumed (uploads run one after another on the wire).
+        /// </summary>
+        public int MaxBufferedRequestSize { get; set; } = 64 * 1024;
+
+        /// <summary>
+        /// Response body bytes buffered per JSON item; default 1 MiB. A larger JSON body is sent like a stream item
+        /// (held, then streamed), not cut.
+        /// </summary>
+        public long MaxBufferedResponseSize { get; set; } = 1024 * 1024;
     }
 }

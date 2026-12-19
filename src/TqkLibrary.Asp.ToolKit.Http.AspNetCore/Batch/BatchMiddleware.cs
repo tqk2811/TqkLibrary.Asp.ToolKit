@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
+using TqkLibrary.Asp.ToolKit.Http.AspNetCore.Batch.Models;
 using TqkLibrary.Asp.ToolKit.Http.AspNetCore.Options;
 using TqkLibrary.Asp.ToolKit.Http.Batch.Wire;
 using TqkLibrary.Asp.ToolKit.ViewModels;
@@ -15,10 +16,12 @@ using TqkLibrary.Asp.ToolKit.ViewModels.AspNetCore.Extensions;
 namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Batch
 {
     /// <summary>
-    /// Batch endpoint: reads a <c>multipart/mixed</c> request of <c>application/http</c> parts and runs each item,
-    /// in received order, through the rest of the pipeline (everything added after <c>UseTqkBatch</c>) with its own
-    /// <see cref="HttpContext"/> and DI scope. Each item response is written to the batch response as soon as the
-    /// item writes it. See the package README for the pipeline order and hosting notes.
+    /// Batch endpoint: reads a <c>multipart/mixed</c> request of <c>application/http</c> parts and runs the items
+    /// CONCURRENTLY (up to <see cref="TqkBatchOptions.MaxConcurrency"/>) through the rest of the pipeline
+    /// (everything added after <c>UseTqkBatch</c>), each with its own <see cref="HttpContext"/> and DI scope.
+    /// Items are independent: the batch gives no order between them. Once every item finished or is held at its
+    /// stream gate, the buffered (JSON and error) parts are written, then the held stream items are released one
+    /// at a time, in wire order, each streaming its part directly. See the package README for details.
     /// </summary>
     public sealed class BatchMiddleware
     {
@@ -26,9 +29,7 @@ namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Batch
         static readonly Type[] SharedFeatures =
         {
             typeof(IHttpConnectionFeature), typeof(ITlsConnectionFeature), typeof(ITlsHandshakeFeature),
-            typeof(IHttpRequestLifetimeFeature), typeof(IConnectionItemsFeature),
-            // The batch request's own instance: an item allowing synchronous IO allows it on the batch body it reads from.
-            typeof(IHttpBodyControlFeature),
+            typeof(IConnectionItemsFeature),
         };
 
         /// <summary>
@@ -58,6 +59,12 @@ namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Batch
             _options = options ?? throw new ArgumentNullException(nameof(options));
             if (!_options.Path.HasValue) throw new ArgumentException("The batch path must not be empty.", nameof(options));
             if (_options.MaxItems <= 0) throw new ArgumentException("MaxItems must be positive.", nameof(options));
+            if (_options.MaxConcurrency <= 0) throw new ArgumentException("MaxConcurrency must be positive.", nameof(options));
+            if (_options.MaxPendingStreams <= 0) throw new ArgumentException("MaxPendingStreams must be positive.", nameof(options));
+            if (_options.MaxBufferedRequestSize < 0) throw new ArgumentException("MaxBufferedRequestSize must not be negative.", nameof(options));
+            if (_options.MaxBufferedResponseSize < 0) throw new ArgumentException("MaxBufferedResponseSize must not be negative.", nameof(options));
+            if (_options.PendingStreamTimeout <= TimeSpan.Zero && _options.PendingStreamTimeout != Timeout.InfiniteTimeSpan)
+                throw new ArgumentException("PendingStreamTimeout must be positive or infinite.", nameof(options));
             _inheritedHeaders = new HashSet<string>(_options.InheritedHeaders, StringComparer.OrdinalIgnoreCase);
             _inheritedHeaders.UnionWith(IdentityHeaders);
         }
@@ -96,12 +103,32 @@ namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Batch
                 sizeFeature.MaxRequestBodySize = maxBody;
 
             WarnIfPipelineRanBefore(context);
+            BatchRun run = new(context, envelope, new BatchResponseWriter(context), continueOnError, _options.MaxConcurrency, CreateSnapshot(context));
+            try
+            {
+                await RunPartsAsync(run, boundary);
+            }
+            finally
+            {
+                // Whatever happened, no item may stay parked at its gate.
+                foreach (BatchItemExecution entry in run.Entries) entry.Gate?.Cancel();
+                foreach (BatchItemExecution entry in run.Entries)
+                {
+                    if (entry.Run is null) continue;
+                    try { await entry.Run; }
+                    catch (Exception ex) { _logger.LogDebug(ex, "Batch item ended with an error. RequestId: {RequestId}", entry.RequestId); }
+                }
+                run.Concurrency.Dispose();
+            }
+        }
+
+        async Task RunPartsAsync(BatchRun run, string boundary)
+        {
+            HttpContext context = run.Context;
             string batchId = context.GetRequestId();
             CancellationToken aborted = context.RequestAborted;
             MultipartMixedReader reader = new(context.Request.Body, boundary);
-            BatchResponseWriter writer = new(context);
             int count = 0;
-            bool stop = false;
             while (true)
             {
                 MultipartMixedSection? section;
@@ -115,9 +142,12 @@ namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Batch
                 catch (Exception ex) when (ex is FormatException or IOException or BadHttpRequestException)
                 {
                     // A broken multipart body cannot be resynchronized.
-                    if (!writer.HasStarted && !aborted.IsCancellationRequested)
+                    if (!run.Writer.HasStarted && !aborted.IsCancellationRequested)
                     {
-                        await WriteBatchErrorAsync(context, envelope, StatusCodes.Status400BadRequest, ApiErrorCodes.ValidationFailed, "Invalid batch body: " + ex.Message);
+                        // Let the running items finish before answering with a batch level error.
+                        foreach (BatchItemExecution entry in run.Entries) entry.Gate?.Cancel();
+                        await Task.WhenAll(run.Entries.Where(x => x.Run is not null).Select(x => x.Run!.ContinueWith(_ => { }, TaskScheduler.Default)));
+                        await WriteBatchErrorAsync(context, run.Envelope, StatusCodes.Status400BadRequest, ApiErrorCodes.ValidationFailed, "Invalid batch body: " + ex.Message);
                         return;
                     }
                     _logger.LogWarning(ex, "Batch request body broke. RequestId: {RequestId}", batchId);
@@ -127,16 +157,18 @@ namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Batch
                 count++;
                 string id = section.ContentId ?? count.ToString(System.Globalization.CultureInfo.InvariantCulture);
                 string itemRequestId = batchId + ":" + id;
+                BatchItemExecution execution = new(id, itemRequestId);
+                run.Entries.Add(execution);
 
-                if (stop)
+                if (run.Stop)
                 {
-                    await WriteItemErrorAsync(writer, envelope, id, itemRequestId, StatusCodes.Status424FailedDependency, ApiErrorCodes.BatchItemSkipped, "Skipped: an earlier batch item failed.", aborted);
+                    execution.Part = ErrorPart(run.Envelope, itemRequestId, StatusCodes.Status424FailedDependency, ApiErrorCodes.BatchItemSkipped, "Skipped: an earlier batch item failed.");
                     continue;
                 }
                 if (count > _options.MaxItems)
                 {
-                    await WriteItemErrorAsync(writer, envelope, id, itemRequestId, StatusCodes.Status413PayloadTooLarge, ApiErrorCodes.BatchTooLarge, $"The batch has more than {_options.MaxItems} items.", aborted);
-                    stop = !continueOnError;
+                    execution.Part = ErrorPart(run.Envelope, itemRequestId, StatusCodes.Status413PayloadTooLarge, ApiErrorCodes.BatchTooLarge, $"The batch has more than {_options.MaxItems} items.");
+                    if (!run.ContinueOnError) run.Stop = true;
                     continue;
                 }
 
@@ -151,49 +183,127 @@ namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Batch
                     headError = ex.Message;
                 }
 
-                int status;
+                BatchBufferedPart? error = null;
+                PathString path = default;
+                string queryString = string.Empty;
                 if (headError is not null || head is null)
-                    status = await WriteItemErrorAsync(writer, envelope, id, itemRequestId, StatusCodes.Status400BadRequest, ApiErrorCodes.ValidationFailed, "Invalid batch item: " + headError, aborted);
+                    error = ErrorPart(run.Envelope, itemRequestId, StatusCodes.Status400BadRequest, ApiErrorCodes.ValidationFailed, "Invalid batch item: " + headError);
                 else
                 {
                     int query = line.PathAndQuery.IndexOf('?');
                     string rawPath = query < 0 ? line.PathAndQuery : line.PathAndQuery.Substring(0, query);
                     string? targetError = ValidateTarget(head.StartLine);
-                    PathString path = targetError is null ? PathString.FromUriComponent("/" + rawPath) : default;
+                    path = targetError is null ? PathString.FromUriComponent("/" + rawPath) : default;
                     string relative = path.Value?.TrimStart('/') ?? string.Empty;
                     if (targetError is not null)
-                        status = await WriteItemErrorAsync(writer, envelope, id, itemRequestId, StatusCodes.Status400BadRequest, ApiErrorCodes.ValidationFailed, targetError, aborted);
+                        error = ErrorPart(run.Envelope, itemRequestId, StatusCodes.Status400BadRequest, ApiErrorCodes.ValidationFailed, targetError);
                     else if (head.Headers.Any(x => IdentityHeaders.Contains(x.Key, StringComparer.OrdinalIgnoreCase)))
-                        status = await WriteItemErrorAsync(writer, envelope, id, itemRequestId, StatusCodes.Status400BadRequest, ApiErrorCodes.ValidationFailed,
-                            "Batch items share the identity of the batch request: remove the Authorization and Cookie headers from the item (send a separate batch per user).", aborted);
+                        error = ErrorPart(run.Envelope, itemRequestId, StatusCodes.Status400BadRequest, ApiErrorCodes.ValidationFailed,
+                            "Batch items share the identity of the batch request: remove the Authorization and Cookie headers from the item (send a separate batch per user).");
                     else if (path.Equals(_options.Path, StringComparison.OrdinalIgnoreCase))
-                        status = await WriteItemErrorAsync(writer, envelope, id, itemRequestId, StatusCodes.Status400BadRequest, ApiErrorCodes.BatchNestedNotAllowed, "A batch item cannot be a batch.", aborted);
+                        error = ErrorPart(run.Envelope, itemRequestId, StatusCodes.Status400BadRequest, ApiErrorCodes.BatchNestedNotAllowed, "A batch item cannot be a batch.");
                     else if (_options.AllowedPathPrefixes.Count > 0 && !_options.AllowedPathPrefixes.Any(x => IsUnderPrefix(relative, x)))
-                        status = await WriteItemErrorAsync(writer, envelope, id, itemRequestId, StatusCodes.Status403Forbidden, ApiErrorCodes.BatchPathNotAllowed, $"Path '/{relative}' is not allowed in a batch.", aborted);
+                        error = ErrorPart(run.Envelope, itemRequestId, StatusCodes.Status403Forbidden, ApiErrorCodes.BatchPathNotAllowed, $"Path '/{relative}' is not allowed in a batch.");
                     else
-                    {
-                        string queryString = query < 0 ? string.Empty : line.PathAndQuery.Substring(query);
-                        status = await RunItemAsync(context, envelope, writer, section, head, line.Method, path, queryString, line.PathAndQuery, id, itemRequestId);
-                    }
+                        queryString = query < 0 ? string.Empty : line.PathAndQuery.Substring(query);
                 }
-                if (aborted.IsCancellationRequested) return; // connection gone or aborted by an item
-                if (status >= 400 && !continueOnError) stop = true;
+                if (error is not null)
+                {
+                    execution.Part = error;
+                    if (!run.ContinueOnError) run.Stop = true;
+                    continue;
+                }
+
+                // Too many downloads parked: send what is ready (and stream the held items) before starting more.
+                if (run.Entries.Count(x => x.Gate is { IsHeld: true } && !x.Written) >= _options.MaxPendingStreams)
+                {
+                    if (!await FlushAsync(run, final: false)) return;
+                }
+                await run.Concurrency.WaitAsync(aborted);
+                if (run.Stop)
+                {
+                    run.Concurrency.Release();
+                    execution.Part = ErrorPart(run.Envelope, itemRequestId, StatusCodes.Status424FailedDependency, ApiErrorCodes.BatchItemSkipped, "Skipped: an earlier batch item failed.");
+                    continue;
+                }
+
+                // Buffer a small body so the item can run while the next parts are read; a longer one is an upload.
+                byte[] prefix = new byte[_options.MaxBufferedRequestSize + 1];
+                int buffered = 0;
+                int read;
+                while (buffered < prefix.Length && (read = await section.Body.ReadAsync(prefix.AsMemory(buffered), aborted)) > 0) buffered += read;
+                BatchItemRequestBody body = buffered < prefix.Length ? new(prefix, buffered, null) : new(prefix, buffered, section.Body);
+
+                execution.Gate = new BatchItemGate(_options.PendingStreamTimeout);
+                execution.Run = Task.Run(() => RunItemAsync(run, execution, body, head!, line.Method, path, queryString, line.PathAndQuery));
+                if (body.IsUpload)
+                {
+                    // The next part follows this body on the wire.
+                    await Task.WhenAny(body.Ended, execution.Settled);
+                    if (aborted.IsCancellationRequested) return;
+                }
             }
-            await writer.CompleteAsync(aborted);
+            if (!await FlushAsync(run, final: true)) return;
+            await run.Writer.CompleteAsync(aborted);
         }
 
-        async Task<int> RunItemAsync(HttpContext outer, TqkApiEnvelopeOptions envelope, BatchResponseWriter writer, MultipartMixedSection section,
-            ApplicationHttpHead head, string method, PathString path, string queryString, string pathAndQuery, string id, string itemRequestId)
+        /// <summary>
+        /// Writes every finished part not written yet (wire order), then releases the held stream items one at a
+        /// time (wire order), each streaming its part before the next. Final: first waits until every item finished
+        /// or is held. False when the batch connection is gone.
+        /// </summary>
+        async Task<bool> FlushAsync(BatchRun run, bool final)
         {
-            FeatureCollection features = new();
-            foreach (Type type in SharedFeatures)
+            CancellationToken aborted = run.Context.RequestAborted;
+            if (final) await Task.WhenAll(run.Entries.Select(x => x.Settled));
+            foreach (BatchItemExecution entry in run.Entries)
             {
-                object? feature = outer.Features[type];
-                if (feature is not null) features[type] = feature;
+                if (entry.Written || entry.Gate is { IsHeld: true } || !entry.IsSettled || entry.Part is null) continue;
+                await WritePartAsync(run.Writer, entry.Id, entry.Part, aborted);
+                entry.Written = true;
             }
+            foreach (BatchItemExecution entry in run.Entries)
+            {
+                if (entry.Written || entry.Gate is not { IsHeld: true }) continue;
+                entry.Gate.Release();
+                try { await entry.Run!; }
+                catch (Exception ex) { _logger.LogDebug(ex, "Batch item ended with an error. RequestId: {RequestId}", entry.RequestId); }
+                if (aborted.IsCancellationRequested) return false;
+                // Failed while held (timeout, error before its head): its error part was made instead.
+                if (entry.Part is not null) await WritePartAsync(run.Writer, entry.Id, entry.Part, aborted);
+                entry.Written = true;
+            }
+            return !aborted.IsCancellationRequested;
+        }
+
+        static async Task WritePartAsync(BatchResponseWriter writer, string id, BatchBufferedPart part, CancellationToken cancellationToken)
+        {
+            await writer.WritePartHeadAsync(id, part.StatusCode, part.ReasonPhrase, part.Headers, cancellationToken);
+            if (part.Body.Length > 0) await writer.WriteBodyAsync(part.Body, cancellationToken);
+        }
+
+        async Task RunItemAsync(BatchRun run, BatchItemExecution execution, BatchItemRequestBody body, ApplicationHttpHead head,
+            string method, PathString path, string queryString, string pathAndQuery)
+        {
+            string itemRequestId = execution.RequestId;
+            bool slotReleased = false;
+            void ReleaseSlot()
+            {
+                if (slotReleased) return;
+                slotReleased = true;
+                run.Concurrency.Release();
+            }
+            // A held item does not take a concurrency slot.
+            _ = execution.Gate!.Reached.ContinueWith(_ => { lock (execution) ReleaseSlot(); }, TaskScheduler.Default);
+
+            // Items run concurrently: read the batch request only through the snapshot taken before they started
+            // (reading HttpContext lazily creates features, which is not thread-safe).
+            BatchRequestSnapshot outerRequest = run.Request;
+            FeatureCollection features = new();
+            foreach (KeyValuePair<Type, object> feature in outerRequest.SharedFeatures) features[feature.Key] = feature.Value;
 
             HeaderDictionary headers = new();
-            foreach (KeyValuePair<string, StringValues> header in outer.Request.Headers)
+            foreach (KeyValuePair<string, StringValues> header in outerRequest.Headers)
             {
                 if (_inheritedHeaders.Contains(header.Key)) headers[header.Key] = header.Value;
             }
@@ -204,74 +314,115 @@ namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Batch
                 // A part header replaces the inherited one; repeated part headers add values.
                 headers[header.Key] = fromPart.Add(header.Key) ? new StringValues(header.Value) : StringValues.Concat(headers[header.Key], header.Value);
             }
-            headers["Host"] = outer.Request.Headers.Host;
+            headers["Host"] = outerRequest.Host;
 
-            IHttpBodyControlFeature? bodyControl = outer.Features.Get<IHttpBodyControlFeature>();
+            BatchItemBodyControlFeature bodyControl = new() { AllowSynchronousIO = outerRequest.AllowSynchronousIO };
+            features.Set<IHttpBodyControlFeature>(bodyControl);
             BatchItemMaxRequestBodySizeFeature sizeLimit = new(_options.MaxPartBodySize);
             features.Set<IHttpRequestFeature>(new HttpRequestFeature
             {
-                Protocol = outer.Request.Protocol,
-                Scheme = outer.Request.Scheme,
+                Protocol = outerRequest.Protocol,
+                Scheme = outerRequest.Scheme,
                 Method = method,
-                PathBase = outer.Request.PathBase,
+                PathBase = outerRequest.PathBase,
                 Path = path,
                 QueryString = queryString,
                 RawTarget = "/" + pathAndQuery,
                 Headers = headers,
-                Body = new BatchPartBodyStream(section.Body, sizeLimit, bodyControl),
+                Body = new BatchPartBodyStream(body, sizeLimit, bodyControl),
             });
             features.Set<IHttpMaxRequestBodySizeFeature>(sizeLimit);
-            BatchItemResponseFeature response = new(writer, id, bodyControl);
+            BatchItemResponseFeature response = new(run.Writer, execution.Id, bodyControl, execution.Gate, _options.MaxBufferedResponseSize);
             features.Set<IHttpResponseFeature>(response);
             features.Set<IHttpResponseBodyFeature>(response);
+            using BatchItemLifetimeFeature lifetime = new(outerRequest.Lifetime, () => response.IsOnWire);
+            features.Set<IHttpRequestLifetimeFeature>(lifetime);
             features.Set<IHttpRequestIdentifierFeature>(new HttpRequestIdentifierFeature { TraceIdentifier = itemRequestId });
             features.Set<IItemsFeature>(new ItemsFeature());
             // Authentication added after UseTqkBatch runs again per item (from the inherited headers) and replaces it.
-            features.Set<IHttpAuthenticationFeature>(new HttpAuthenticationFeature { User = outer.User });
+            features.Set<IHttpAuthenticationFeature>(new HttpAuthenticationFeature { User = outerRequest.User });
 
-            await using AsyncServiceScope scope = _scopeFactory.CreateAsyncScope();
-            features.Set<IServiceProvidersFeature>(new ServiceProvidersFeature { RequestServices = scope.ServiceProvider });
-
-            DefaultHttpContext child = new(features);
-            child.Items[HttpContextRequestIdExtensions.RequestIdItemKey] = itemRequestId;
-            child.Response.Headers[envelope.RequestIdHeader] = itemRequestId;
-
-            // IHttpContextAccessor is backed by an AsyncLocal holder shared with the outer request: point it at the item
-            // while the item runs so code resolving it (in the item scope or not) sees the item context, then restore
-            // the batch context. Items run one at a time, so there is no overlap. Limit: work the item leaves running
-            // after it returns (fire-and-forget) still reads the holder, which by then points at the batch context.
-            IHttpContextAccessor? accessor = outer.RequestServices.GetService<IHttpContextAccessor>();
-            HttpContext? previous = accessor?.HttpContext;
-            if (accessor is not null) accessor.HttpContext = child;
+            int status = StatusCodes.Status500InternalServerError;
             try
             {
-                await _next(child);
-                await response.CompleteAsync();
-            }
-            catch (Exception ex)
-            {
-                if (response.HasStarted || outer.RequestAborted.IsCancellationRequested)
+                await using AsyncServiceScope scope = _scopeFactory.CreateAsyncScope();
+                features.Set<IServiceProvidersFeature>(new ServiceProvidersFeature { RequestServices = scope.ServiceProvider });
+
+                DefaultHttpContext child = new(features);
+                child.Items[HttpContextRequestIdExtensions.RequestIdItemKey] = itemRequestId;
+                child.Response.Headers[run.Envelope.RequestIdHeader] = itemRequestId;
+
+                // Each item runs in its own async flow (Task.Run), so pointing IHttpContextAccessor at the item here is
+                // seen by the item only, not by the other items running at the same time.
+                IHttpContextAccessor? accessor = outerRequest.Accessor;
+                if (accessor is not null) accessor.HttpContext = child;
+                try
                 {
-                    // A truncated part must not look complete: the client fails this item and every later one.
-                    _logger.LogError(ex, "Batch item failed after its response started. RequestId: {RequestId}", itemRequestId);
-                    outer.Abort();
-                    return StatusCodes.Status500InternalServerError;
+                    await _next(child);
+                    if (lifetime.IsAborted) throw new OperationCanceledException("The batch item aborted itself.");
+                    await response.CompleteAsync();
+                    status = response.StatusCode;
+                    if (!response.IsOnWire) execution.Part = response.TakeBufferedPart();
                 }
-                _logger.LogError(ex, "Batch item failed. RequestId: {RequestId}", itemRequestId);
-                response.Headers.Clear();
-                ApiErrorResponse error = ApiErrorResponse.Create(itemRequestId, ApiError.Create(ApiErrorCodes.InternalError, ViewModels.AspNetCore.Middleware.ApiExceptionWrapperMiddleware.DefaultErrorMessage));
-                await writer.WriteJsonPartAsync(id, StatusCodes.Status500InternalServerError, envelope.RequestIdHeader, itemRequestId, envelope.SerializeError(error), outer.RequestAborted);
-                return StatusCodes.Status500InternalServerError;
+                catch (Exception ex)
+                {
+                    if (response.IsOnWire || outerRequest.Lifetime.RequestAborted.IsCancellationRequested)
+                    {
+                        // A truncated part must not look complete: the client fails this item and every later one.
+                        _logger.LogError(ex, "Batch item failed after its response started. RequestId: {RequestId}", itemRequestId);
+                        outerRequest.Lifetime.Abort();
+                        return;
+                    }
+                    if (execution.Gate.TimedOut)
+                    {
+                        _logger.LogWarning(ex, "Batch item timed out waiting to stream its response. RequestId: {RequestId}", itemRequestId);
+                        status = StatusCodes.Status504GatewayTimeout;
+                        execution.Part = ErrorPart(run.Envelope, itemRequestId, status, ApiErrorCodes.InternalError,
+                            "The batch item waited too long to send its stream; send it in a separate request or a smaller batch.");
+                    }
+                    else
+                    {
+                        _logger.LogError(ex, "Batch item failed. RequestId: {RequestId}", itemRequestId);
+                        execution.Part = ErrorPart(run.Envelope, itemRequestId, status, ApiErrorCodes.InternalError,
+                            ViewModels.AspNetCore.Middleware.ApiExceptionWrapperMiddleware.DefaultErrorMessage);
+                    }
+                }
+                finally
+                {
+                    if (accessor is not null) accessor.HttpContext = null;
+                    Exception? callbackError = await response.FireOnCompletedAsync();
+                    if (callbackError is not null)
+                        _logger.LogError(callbackError, "OnCompleted callback of batch item failed. RequestId: {RequestId}", itemRequestId);
+                }
             }
             finally
             {
-                if (accessor is not null) accessor.HttpContext = previous;
-                Exception? callbackError = await response.FireOnCompletedAsync();
-                if (callbackError is not null)
-                    _logger.LogError(callbackError, "OnCompleted callback of batch item failed. RequestId: {RequestId}", itemRequestId);
+                body.MarkEnded();
+                int final = execution.Gate.IsHeld ? execution.Gate.StatusCode : status;
+                if (execution.Part is not null) final = execution.Part.StatusCode;
+                if (final >= 400 && !run.ContinueOnError) run.Stop = true;
+                lock (execution) ReleaseSlot();
             }
-            return response.StatusCode;
         }
+
+        static BatchRequestSnapshot CreateSnapshot(HttpContext context)
+            => new()
+            {
+                SharedFeatures = SharedFeatures
+                    .Select(x => new KeyValuePair<Type, object?>(x, context.Features[x]))
+                    .Where(x => x.Value is not null)
+                    .Select(x => new KeyValuePair<Type, object>(x.Key, x.Value!))
+                    .ToList(),
+                Headers = context.Request.Headers.ToList(),
+                Host = context.Request.Headers.Host,
+                Protocol = context.Request.Protocol,
+                Scheme = context.Request.Scheme,
+                PathBase = context.Request.PathBase,
+                User = context.User,
+                Accessor = context.RequestServices.GetService<IHttpContextAccessor>(),
+                AllowSynchronousIO = context.Features.Get<IHttpBodyControlFeature>()?.AllowSynchronousIO ?? false,
+                Lifetime = context.Features.Get<IHttpRequestLifetimeFeature>() ?? throw new InvalidOperationException("The server offers no IHttpRequestLifetimeFeature."),
+            };
 
         /// <summary>
         /// Logs once when routing or authentication already ran on the batch request: then they ran once for the
@@ -320,12 +471,19 @@ namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Batch
                 || relative.StartsWith(trimmed + "/", StringComparison.OrdinalIgnoreCase);
         }
 
-        static async Task<int> WriteItemErrorAsync(BatchResponseWriter writer, TqkApiEnvelopeOptions envelope, string id, string itemRequestId,
-            int statusCode, string code, string message, CancellationToken cancellationToken)
+        static BatchBufferedPart ErrorPart(TqkApiEnvelopeOptions envelope, string itemRequestId, int statusCode, string code, string message)
         {
             ApiErrorResponse error = ApiErrorResponse.Create(itemRequestId, ApiError.Create(code, message));
-            await writer.WriteJsonPartAsync(id, statusCode, envelope.RequestIdHeader, itemRequestId, envelope.SerializeError(error), cancellationToken);
-            return statusCode;
+            return new BatchBufferedPart
+            {
+                StatusCode = statusCode,
+                Headers = new HeaderDictionary
+                {
+                    [envelope.RequestIdHeader] = itemRequestId,
+                    ["Content-Type"] = "application/json; charset=utf-8",
+                },
+                Body = System.Text.Encoding.UTF8.GetBytes(envelope.SerializeError(error)),
+            };
         }
 
         static async Task WriteBatchErrorAsync(HttpContext context, TqkApiEnvelopeOptions envelope, int statusCode, string code, string message)

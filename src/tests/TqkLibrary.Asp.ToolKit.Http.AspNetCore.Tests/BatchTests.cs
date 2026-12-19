@@ -23,8 +23,12 @@ namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Tests
         static async Task<string> ErrorCodeAsync(Func<Task> read)
             => (await Assert.ThrowsAsync<ApiException<ApiErrorResponse>>(read)).ApiError!.Code;
 
-        /// <summary>Posts raw <c>application/http</c> heads as one batch; returns each item's status and body.</summary>
-        static async Task<List<(int Status, string Body, ApplicationHttpHead Head)>> SendRawAsync(TestApp app, params string[] heads)
+        /// <summary>Posts raw <c>application/http</c> heads as one batch; returns each item's status and body, in item order.</summary>
+        internal static async Task<List<(int Status, string Body, ApplicationHttpHead Head)>> SendRawAsync(TestApp app, params string[] heads)
+            => (await SendRawWireAsync(app, heads)).OrderBy(x => int.Parse(x.Id)).Select(x => (x.Status, x.Body, x.Head)).ToList();
+
+        /// <summary>Like <see cref="SendRawAsync"/>, in response wire order with the part ids.</summary>
+        internal static async Task<List<(string Id, int Status, string Body, ApplicationHttpHead Head)>> SendRawWireAsync(TestApp app, params string[] heads)
         {
             StringBuilder wire = new();
             for (int i = 0; i < heads.Length; i++)
@@ -35,12 +39,12 @@ namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Tests
             using HttpResponseMessage response = await app.Api.CreateRequest().WithUrlPost("api/$batch", content).WithCheckStatusCode(false).ExecuteAsync();
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             MultipartMixedReader reader = new(await response.Content.ReadAsStreamAsync(), MultipartMixedWriter.GetBoundary(response.Content.Headers.ContentType!.ToString()));
-            List<(int, string, ApplicationHttpHead)> items = new();
+            List<(string, int, string, ApplicationHttpHead)> items = new();
             while (await reader.ReadNextSectionAsync() is MultipartMixedSection section)
             {
                 ApplicationHttpHead head = await ApplicationHttpReader.ReadHeadAsync(section.Body);
                 using StreamReader body = new(section.Body);
-                items.Add((head.ParseStatusLine().StatusCode, await body.ReadToEndAsync(), head));
+                items.Add((section.ContentId!, head.ParseStatusLine().StatusCode, await body.ReadToEndAsync(), head));
             }
             return items;
         }
@@ -192,7 +196,8 @@ namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Tests
         [Fact]
         public async Task StopOnError_RemainingItemsSkipped()
         {
-            await using TestApp app = await TestApp.StartAsync();
+            // One at a time, so the failure is known before the next item would start.
+            await using TestApp app = await TestApp.StartAsync(o => o.MaxConcurrency = 1);
             BatchBuilder batch = app.Api.Batch();
             batch.ContinueOnError = false;
             BatchResultHandle<ProductDto> first = batch.Add(Get(app, "api/products/1")).As<ProductDto>();
