@@ -27,6 +27,8 @@ namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Batch
         {
             typeof(IHttpConnectionFeature), typeof(ITlsConnectionFeature), typeof(ITlsHandshakeFeature),
             typeof(IHttpRequestLifetimeFeature), typeof(IConnectionItemsFeature),
+            // The batch request's own instance: an item allowing synchronous IO allows it on the batch body it reads from.
+            typeof(IHttpBodyControlFeature),
         };
 
         /// <summary>
@@ -46,6 +48,7 @@ namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Batch
         readonly ILogger<BatchMiddleware> _logger;
         readonly TqkBatchOptions _options;
         readonly HashSet<string> _inheritedHeaders;
+        int _orderWarned;
 
         public BatchMiddleware(RequestDelegate next, IServiceScopeFactory scopeFactory, ILogger<BatchMiddleware> logger, TqkBatchOptions options)
         {
@@ -92,6 +95,7 @@ namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Batch
                 && context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } sizeFeature)
                 sizeFeature.MaxRequestBodySize = maxBody;
 
+            WarnIfPipelineRanBefore(context);
             string batchId = context.GetRequestId();
             CancellationToken aborted = context.RequestAborted;
             MultipartMixedReader reader = new(context.Request.Body, boundary);
@@ -202,6 +206,8 @@ namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Batch
             }
             headers["Host"] = outer.Request.Headers.Host;
 
+            IHttpBodyControlFeature? bodyControl = outer.Features.Get<IHttpBodyControlFeature>();
+            BatchItemMaxRequestBodySizeFeature sizeLimit = new(_options.MaxPartBodySize);
             features.Set<IHttpRequestFeature>(new HttpRequestFeature
             {
                 Protocol = outer.Request.Protocol,
@@ -212,9 +218,10 @@ namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Batch
                 QueryString = queryString,
                 RawTarget = "/" + pathAndQuery,
                 Headers = headers,
-                Body = new BatchPartBodyStream(section.Body, _options.MaxPartBodySize),
+                Body = new BatchPartBodyStream(section.Body, sizeLimit, bodyControl),
             });
-            BatchItemResponseFeature response = new(writer, id);
+            features.Set<IHttpMaxRequestBodySizeFeature>(sizeLimit);
+            BatchItemResponseFeature response = new(writer, id, bodyControl);
             features.Set<IHttpResponseFeature>(response);
             features.Set<IHttpResponseBodyFeature>(response);
             features.Set<IHttpRequestIdentifierFeature>(new HttpRequestIdentifierFeature { TraceIdentifier = itemRequestId });
@@ -229,6 +236,10 @@ namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Batch
             child.Items[HttpContextRequestIdExtensions.RequestIdItemKey] = itemRequestId;
             child.Response.Headers[envelope.RequestIdHeader] = itemRequestId;
 
+            // IHttpContextAccessor is backed by an AsyncLocal holder shared with the outer request: point it at the item
+            // while the item runs so code resolving it (in the item scope or not) sees the item context, then restore
+            // the batch context. Items run one at a time, so there is no overlap. Limit: work the item leaves running
+            // after it returns (fire-and-forget) still reads the holder, which by then points at the batch context.
             IHttpContextAccessor? accessor = outer.RequestServices.GetService<IHttpContextAccessor>();
             HttpContext? previous = accessor?.HttpContext;
             if (accessor is not null) accessor.HttpContext = child;
@@ -260,6 +271,22 @@ namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Batch
                     _logger.LogError(callbackError, "OnCompleted callback of batch item failed. RequestId: {RequestId}", itemRequestId);
             }
             return response.StatusCode;
+        }
+
+        /// <summary>
+        /// Logs once when routing or authentication already ran on the batch request: then they ran once for the
+        /// whole batch (and the batch endpoint was matched as a route), which usually means UseTqkBatch is placed
+        /// after them. Middlewares before UseTqkBatch run once per batch, not per item.
+        /// </summary>
+        void WarnIfPipelineRanBefore(HttpContext context)
+        {
+            if (Volatile.Read(ref _orderWarned) != 0) return;
+            bool routed = context.GetEndpoint() is not null;
+            bool authenticated = context.Features.Get<Microsoft.AspNetCore.Authentication.IAuthenticateResultFeature>() is not null;
+            if ((routed || authenticated) && Interlocked.Exchange(ref _orderWarned, 1) == 0)
+                _logger.LogWarning(
+                    "UseTqkBatch runs after {Middleware}: middlewares before UseTqkBatch run once per batch, not per item. Place UseTqkBatch before UseRouting/UseAuthentication.",
+                    routed ? "routing" : "authentication");
         }
 
         /// <summary>

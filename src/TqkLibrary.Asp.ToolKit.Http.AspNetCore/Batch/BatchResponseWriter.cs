@@ -44,7 +44,10 @@ namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Batch
             await response.StartAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        /// <summary>Writes the part delimiter, part headers and the <c>application/http</c> status line and headers.</summary>
+        /// <summary>
+        /// Writes the part delimiter, part headers and the <c>application/http</c> status line and headers
+        /// (<c>Content-Length</c> and <c>Transfer-Encoding</c> are left out: the boundary frames the body).
+        /// </summary>
         public async Task WritePartHeadAsync(string id, int statusCode, string? reasonPhrase, IHeaderDictionary headers, CancellationToken cancellationToken)
         {
             await EnsureStartedAsync(cancellationToken).ConfigureAwait(false);
@@ -58,7 +61,9 @@ namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Batch
             head.Append("HTTP/1.1 ").Append(statusCode.ToString(CultureInfo.InvariantCulture)).Append(' ').Append(reason).Append("\r\n");
             foreach (KeyValuePair<string, StringValues> header in headers)
             {
-                if (string.Equals(header.Key, "Transfer-Encoding", StringComparison.OrdinalIgnoreCase)) continue;
+                // Parts are framed by the boundary: a Content-Length here could disagree with the bytes actually written.
+                if (string.Equals(header.Key, "Transfer-Encoding", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(header.Key, "Content-Length", StringComparison.OrdinalIgnoreCase)) continue;
                 foreach (string? value in header.Value)
                 {
                     if (value is null || value.AsSpan().IndexOfAny('\r', '\n') >= 0) continue;
@@ -85,7 +90,6 @@ namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Batch
             {
                 [requestIdHeader] = requestId,
                 ["Content-Type"] = "application/json; charset=utf-8",
-                ["Content-Length"] = body.Length.ToString(CultureInfo.InvariantCulture),
             };
             await WritePartHeadAsync(id, statusCode, null, headers, cancellationToken).ConfigureAwait(false);
             await WriteRawAsync(body, cancellationToken).ConfigureAwait(false);

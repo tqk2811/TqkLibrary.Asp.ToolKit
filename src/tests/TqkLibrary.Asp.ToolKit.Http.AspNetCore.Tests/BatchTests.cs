@@ -24,7 +24,7 @@ namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Tests
             => (await Assert.ThrowsAsync<ApiException<ApiErrorResponse>>(read)).ApiError!.Code;
 
         /// <summary>Posts raw <c>application/http</c> heads as one batch; returns each item's status and body.</summary>
-        static async Task<List<(int Status, string Body)>> SendRawAsync(TestApp app, params string[] heads)
+        static async Task<List<(int Status, string Body, ApplicationHttpHead Head)>> SendRawAsync(TestApp app, params string[] heads)
         {
             StringBuilder wire = new();
             for (int i = 0; i < heads.Length; i++)
@@ -35,12 +35,12 @@ namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Tests
             using HttpResponseMessage response = await app.Api.CreateRequest().WithUrlPost("api/$batch", content).WithCheckStatusCode(false).ExecuteAsync();
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             MultipartMixedReader reader = new(await response.Content.ReadAsStreamAsync(), MultipartMixedWriter.GetBoundary(response.Content.Headers.ContentType!.ToString()));
-            List<(int, string)> items = new();
+            List<(int, string, ApplicationHttpHead)> items = new();
             while (await reader.ReadNextSectionAsync() is MultipartMixedSection section)
             {
                 ApplicationHttpHead head = await ApplicationHttpReader.ReadHeadAsync(section.Body);
                 using StreamReader body = new(section.Body);
-                items.Add((head.ParseStatusLine().StatusCode, await body.ReadToEndAsync()));
+                items.Add((head.ParseStatusLine().StatusCode, await body.ReadToEndAsync(), head));
             }
             return items;
         }
@@ -54,7 +54,7 @@ namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Tests
                 "/api/../health", "/api/./products/1", "/api/%2e%2e/health", "/api/products%2F1", "/api%5Cproducts/1",
                 "/api\\products/1", "//api/products/1", "http://evil/api/products/1",
             };
-            List<(int Status, string Body)> items = await SendRawAsync(app, targets.Select(x => $"GET {x} HTTP/1.1\r\n\r\n").ToArray());
+            var items = await SendRawAsync(app, targets.Select(x => $"GET {x} HTTP/1.1\r\n\r\n").ToArray());
             Assert.All(items, x => Assert.Equal(400, x.Status));
             Assert.All(items, x => Assert.Contains(ApiErrorCodes.ValidationFailed, x.Body));
         }
@@ -67,7 +67,7 @@ namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Tests
                 o.AllowedPathPrefixes.Clear();
                 o.AllowedPathPrefixes.Add("/api/products");
             });
-            List<(int Status, string Body)> items = await SendRawAsync(app,
+            var items = await SendRawAsync(app,
                 "GET /api/products-admin HTTP/1.1\r\n\r\n", "GET /api/products/1 HTTP/1.1\r\n\r\n");
             Assert.Equal(403, items[0].Status);
             Assert.Contains(ApiErrorCodes.BatchPathNotAllowed, items[0].Body);
@@ -78,7 +78,7 @@ namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Tests
         public async Task PartIdentityHeaders_Rejected()
         {
             await using TestApp app = await TestApp.StartAsync();
-            List<(int Status, string Body)> items = await SendRawAsync(app,
+            var items = await SendRawAsync(app,
                 "GET /api/products/secret HTTP/1.1\r\nAuthorization: Bearer good\r\n\r\n",
                 "GET /api/products/1 HTTP/1.1\r\nCookie: a=1\r\n\r\n");
             Assert.All(items, x => Assert.Equal(400, x.Status));
@@ -100,10 +100,41 @@ namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Tests
         public async Task PartHopByHopAndHostHeaders_Ignored()
         {
             await using TestApp app = await TestApp.StartAsync(null, typeof(EchoController));
-            List<(int Status, string Body)> items = await SendRawAsync(app,
+            var items = await SendRawAsync(app,
                 "GET /api/echo/headers HTTP/1.1\r\nHost: evil\r\nConnection: close\r\nExpect: 100-continue\r\nUpgrade: websocket\r\nProxy-Authorization: x\r\nX-Part: 1\r\n\r\n");
             Assert.Equal(200, items[0].Status);
             Assert.Contains("Host=localhost;Connection=;Expect=;Upgrade=;Proxy-Authorization=;Accept-Language=;X-Part=1", items[0].Body);
+        }
+
+        [Fact]
+        public async Task RequestSizeLimit_AppliesPerItem()
+        {
+            await using TestApp app = await TestApp.StartAsync(null, typeof(EchoController));
+            var items = await SendRawAsync(app,
+                "POST /api/echo/small HTTP/1.1\r\nContent-Type: text/plain\r\n\r\n" + new string('x', 100),
+                "POST /api/echo/small HTTP/1.1\r\nContent-Type: text/plain\r\n\r\nabc");
+            Assert.Equal(413, items[0].Status);
+            Assert.Contains(ApiErrorCodes.BatchTooLarge, items[0].Body);
+            Assert.Equal(200, items[1].Status);
+        }
+
+        [Fact]
+        public async Task SynchronousRead_WhenItemAllowsIt()
+        {
+            await using TestApp app = await TestApp.StartAsync(null, typeof(EchoController));
+            var items = await SendRawAsync(app, "POST /api/echo/sync HTTP/1.1\r\nContent-Type: text/plain\r\n\r\nhello");
+            Assert.Equal(200, items[0].Status);
+            Assert.Contains("hello", items[0].Body);
+        }
+
+        [Fact]
+        public async Task ResponsePartHeads_HaveNoContentLength()
+        {
+            await using TestApp app = await TestApp.StartAsync(null, typeof(EchoController));
+            var items = await SendRawAsync(app, "GET /api/echo/wrong-length HTTP/1.1\r\n\r\n", "GET /health HTTP/1.1\r\n\r\n");
+            Assert.Equal("abcd", items[0].Body);
+            Assert.Equal(403, items[1].Status);
+            Assert.All(items, x => Assert.Null(x.Head.GetHeader("Content-Length")));
         }
 
         [Fact]

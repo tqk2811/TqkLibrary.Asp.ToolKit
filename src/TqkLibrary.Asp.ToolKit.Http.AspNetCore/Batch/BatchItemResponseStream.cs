@@ -1,6 +1,9 @@
 namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Batch
 {
-    /// <summary>Write-only body stream of a batch item, forwarding to <see cref="BatchItemResponseFeature"/>.</summary>
+    /// <summary>
+    /// Write-only body stream of a batch item, forwarding to <see cref="BatchItemResponseFeature"/>. Synchronous
+    /// writes and flushes follow the batch request's <c>AllowSynchronousIO</c>, like a Kestrel response body.
+    /// </summary>
     public sealed class BatchItemResponseStream : Stream
     {
         readonly BatchItemResponseFeature _feature;
@@ -19,12 +22,21 @@ namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Batch
         public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
             => _feature.WriteBodyAsync(buffer.AsMemory(offset, count), cancellationToken);
 
+        // Stream requires a synchronous Write; the batch response is only written asynchronously, so an app that
+        // opted into AllowSynchronousIO blocks here, as it would on a Kestrel body.
         public override void Write(byte[] buffer, int offset, int count)
-            => _feature.WriteBodyAsync(buffer.AsMemory(offset, count), CancellationToken.None).GetAwaiter().GetResult();
+        {
+            _feature.ThrowIfSynchronousIODisallowed();
+            _feature.WriteBodyAsync(buffer.AsMemory(offset, count), CancellationToken.None).GetAwaiter().GetResult();
+        }
 
         public override Task FlushAsync(CancellationToken cancellationToken) => _feature.FlushAsync(cancellationToken);
 
-        public override void Flush() => _feature.FlushAsync(CancellationToken.None).GetAwaiter().GetResult();
+        public override void Flush()
+        {
+            _feature.ThrowIfSynchronousIODisallowed();
+            _feature.FlushAsync(CancellationToken.None).GetAwaiter().GetResult();
+        }
 
         public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
         public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();

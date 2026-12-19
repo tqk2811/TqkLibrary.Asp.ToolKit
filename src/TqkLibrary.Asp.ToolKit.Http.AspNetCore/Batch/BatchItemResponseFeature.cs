@@ -6,7 +6,9 @@ namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Batch
 {
     /// <summary>
     /// Response of one batch item. The part head (status line and headers) is written on the first body write,
-    /// flush or at completion; then the body goes straight to the batch response.
+    /// flush or at completion; then the body goes straight to the batch response. As in Kestrel, the status, reason
+    /// and headers are read-only once the head is written. No trailers, upgrades or WebSockets (the features are
+    /// not offered).
     /// </summary>
     public sealed class BatchItemResponseFeature : IHttpResponseFeature, IHttpResponseBodyFeature
     {
@@ -15,19 +17,56 @@ namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Batch
         readonly BatchItemResponseStream _stream;
         readonly List<(Func<object, Task> Callback, object State)> _onStarting = new();
         readonly List<(Func<object, Task> Callback, object State)> _onCompleted = new();
+        readonly IHttpBodyControlFeature? _bodyControl;
         PipeWriter? _pipeWriter;
+        int _statusCode = StatusCodes.Status200OK;
+        string? _reasonPhrase;
+        IHeaderDictionary _headers = new HeaderDictionary();
 
-        public BatchItemResponseFeature(BatchResponseWriter writer, string id)
+        /// <param name="writer">Batch response writer.</param>
+        /// <param name="id">Item id.</param>
+        /// <param name="bodyControl">Body control of the batch request; null disallows synchronous writes.</param>
+        public BatchItemResponseFeature(BatchResponseWriter writer, string id, IHttpBodyControlFeature? bodyControl = null)
         {
             _writer = writer ?? throw new ArgumentNullException(nameof(writer));
             _id = id ?? throw new ArgumentNullException(nameof(id));
+            _bodyControl = bodyControl;
             _stream = new BatchItemResponseStream(this);
         }
 
-        public int StatusCode { get; set; } = StatusCodes.Status200OK;
-        public string? ReasonPhrase { get; set; }
-        public IHeaderDictionary Headers { get; set; } = new HeaderDictionary();
+        /// <exception cref="InvalidOperationException">Set after the response started.</exception>
+        public int StatusCode
+        {
+            get => _statusCode;
+            set { ThrowIfStarted(); _statusCode = value; }
+        }
+
+        /// <exception cref="InvalidOperationException">Set after the response started.</exception>
+        public string? ReasonPhrase
+        {
+            get => _reasonPhrase;
+            set { ThrowIfStarted(); _reasonPhrase = value; }
+        }
+
+        /// <summary>Item response headers; read-only (modifying throws) once the response started.</summary>
+        public IHeaderDictionary Headers
+        {
+            get => _headers;
+            set { ThrowIfStarted(); _headers = value ?? throw new ArgumentNullException(nameof(value)); }
+        }
+
         public bool HasStarted { get; private set; }
+
+        void ThrowIfStarted()
+        {
+            if (HasStarted) throw new InvalidOperationException("The batch item response has already started.");
+        }
+
+        internal void ThrowIfSynchronousIODisallowed()
+        {
+            if (_bodyControl?.AllowSynchronousIO != true)
+                throw new InvalidOperationException("Synchronous operations are disallowed. Call WriteAsync or set AllowSynchronousIO to true instead.");
+        }
 
         Stream IHttpResponseFeature.Body
         {
@@ -56,16 +95,21 @@ namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Batch
             for (int i = _onStarting.Count - 1; i >= 0; i--)
                 await _onStarting[i].Callback(_onStarting[i].State).ConfigureAwait(false);
             HasStarted = true;
+            if (_headers is HeaderDictionary dictionary) dictionary.IsReadOnly = true;
             await _writer.WritePartHeadAsync(_id, StatusCode, ReasonPhrase, Headers, cancellationToken).ConfigureAwait(false);
         }
 
         public Task SendFileAsync(string path, long offset, long? count, CancellationToken cancellationToken = default)
             => SendFileFallback.SendFileAsync(_stream, path, offset, count, cancellationToken);
 
-        /// <summary>Flushes the pipe writer and writes the head if nothing was written.</summary>
+        /// <summary>Flushes and completes the pipe writer and writes the head if nothing was written.</summary>
         public async Task CompleteAsync()
         {
-            if (_pipeWriter is not null) await _pipeWriter.FlushAsync().ConfigureAwait(false);
+            if (_pipeWriter is not null)
+            {
+                await _pipeWriter.FlushAsync().ConfigureAwait(false);
+                await _pipeWriter.CompleteAsync().ConfigureAwait(false);
+            }
             await StartAsync().ConfigureAwait(false);
         }
 
