@@ -78,3 +78,24 @@ Việc còn treo và đề xuất của thư viện. Mỗi mục: vấn đề, v
 - Vị trí: `src/TqkLibrary.Asp.ToolKit.Queue/DispatchQueue.cs:105`, `src/TqkLibrary.Asp.ToolKit.Queue/DispatchQueue.cs:171`
 - Vì sao: người dùng thư viện dễ nghĩ app tắt êm thì việc đã submit vẫn chạy. Gợi ý: thêm `DrainAsync(TimeSpan timeout)` hoặc `ShutdownMode`, và ghi rõ trong README là caller phải tự lưu việc bền (outbox) nếu cần.
 - Ngày ghi: 2026-11-30
+
+### [Vừa] Analyzer kiểm controller khớp interface contract
+
+- Vấn đề: controller cài interface contract (`TqkLibrary.Asp.ToolKit.Contracts`) nhưng vẫn có thể tự gắn route/binding ASP lệch với attribute `Api*` của interface; convention của `Http.AspNetCore` chỉ chép được khi controller không tự khai.
+- Vị trí: thiết kế ở `Docs/designs/ContractHttpDesign-vi.md` (mục "Luật contract và giới hạn").
+- Vì sao: lệch route/binding chỉ lộ khi gọi thật; analyzer báo lỗi lúc biên dịch.
+- Ngày ghi: 2026-12-19
+
+### [Thấp] Contract hỗ trợ file/stream (upload, download)
+
+- Vấn đề: method contract trả `Task<Stream>` chỉ dùng cho lời gọi đơn, chưa có attribute/quy ước upload (multipart) hay download có tên file/Content-Type; batch cấm stream.
+- Vị trí: `Docs/designs/ContractHttpDesign-vi.md` (mục "Tóm tắt quyết định").
+- Vì sao: tải file là nhu cầu thường gặp; hiện phải viết tay bằng `RequestBuilder`.
+- Ngày ghi: 2026-12-19
+
+### [Thấp] Batch item phụ thuộc item trước (dependsOn)
+
+- Vấn đề: item batch không tham chiếu được kết quả item trước (vd tạo đơn rồi thêm dòng với id vừa tạo); server chạy tuần tự nhưng không truyền dữ liệu.
+- Vị trí: `Docs/designs/ContractHttpDesign-vi.md` (mục "Hành vi server").
+- Vì sao: giảm round-trip cho luồng nhiều bước; cần cú pháp tham chiếu và luật bỏ qua khi item gốc lỗi.
+- Ngày ghi: 2026-12-19
