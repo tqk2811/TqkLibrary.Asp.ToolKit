@@ -47,7 +47,7 @@ Response (HTTP 200 khi bản thân batch hợp lệ):
 ```
 
 - `path` là đường dẫn tương đối kèm query, không có scheme/host.
-- `headers` là `Dictionary<string, string[]>`, tuỳ chọn.
+- `headers` là `Dictionary<string, string[]>`, tuỳ chọn; tên header so khớp không phân biệt hoa thường (resolver camelCase của Newtonsoft mặc định đổi cả key dictionary, vd `accept-Language`).
 - `body` của item request là JSON tuỳ ý; `body` của item response là đúng envelope của lời gọi đơn
   (`ApiResponse<T>` hoặc `ApiErrorResponse`), có thể vắng với 204.
 - Kiểu .NET: `BatchRequest`, `BatchRequestItem`, `BatchResponse`, `BatchResponseItem` trong

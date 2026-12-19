@@ -23,7 +23,8 @@ Mọi kiểu đều nằm trong namespace `TqkLibrary.Asp.ToolKit.ViewModels`.
 | `ApiError` | `{ code, message, details, retryable, fields }`; `Create(code, message, details?)` |
 | `FieldError` | `{ field, code, params, message }`: `field` là đường dẫn phía client (`items[0].name`) |
 | `PagedResult<T>` | `{ items, page, pageSize, total, totalPages }`; `Create(items, page, pageSize, total)` |
-| `ApiErrorCodes` | `VALIDATION_FAILED`, `INTERNAL_ERROR`, `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `CONFLICT`, `FIELD_REQUIRED`, `FIELD_INVALID_VALUE`, `FIELD_INVALID_FORMAT`, `FIELD_OUT_OF_RANGE`, `FIELD_TOO_LONG`, `FIELD_TOO_SHORT` |
+| `ApiErrorCodes` | `VALIDATION_FAILED`, `INTERNAL_ERROR`, `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `CONFLICT`, `FIELD_REQUIRED`, `FIELD_INVALID_VALUE`, `FIELD_INVALID_FORMAT`, `FIELD_OUT_OF_RANGE`, `FIELD_TOO_LONG`, `FIELD_TOO_SHORT`, `BATCH_TOO_LARGE`, `BATCH_NESTED_NOT_ALLOWED`, `BATCH_PATH_NOT_ALLOWED`, `BATCH_ITEM_SKIPPED`, `BATCH_ITEM_NOT_JSON` |
+| `BatchRequest` / `BatchResponse` | namespace `ViewModels.Batch`: `{ items, continueOnError }` / `{ requestId, items }`; item `{ id, method, path, headers, body }` / `{ id, status, headers, body }`, `body` của response là envelope như lời gọi đơn. `body` kiểu `object?` (Newtonsoft: `JToken`, System.Text.Json: `JsonElement`) |
 
 `totalPages` bằng 0 khi `pageSize` không dương (không chia cho 0).
 
