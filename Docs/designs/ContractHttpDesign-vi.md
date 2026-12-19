@@ -35,6 +35,13 @@ gọi, batch request và HTTP/2. Người đọc: người viết/duy trì các 
   `RequestVersionOrLower`; handler mặc định bật `EnableMultipleHttp2Connections`. Muốn chạy song song thì
   `Task.WhenAll` các lời gọi thường; KHÔNG có chế độ batch "Parallel". Batch server vẫn có ích cho HTTP/1.1, proxy,
   thứ tự chạy, một lượt qua pipeline (auth, rate limit).
+- **Một batch một danh tính** (user chốt 2026-12-19): item dùng `User` của batch; `Authorization` và `Cookie` LUÔN
+  kế thừa (không bỏ được khỏi `InheritedHeaders`); part tự mang `Authorization`/`Cookie` → item 400
+  `VALIDATION_FAILED`; client không chép hai header này vào part, request có giá trị khác của batch → ném lỗi ở `Add`.
+  User khác nhau dùng batch riêng.
+- **Mặc định batch server** (user chốt 2026-12-19, đổi được qua `TqkBatchOptions`): `InheritedHeaders` =
+  `Authorization`, `Cookie` (luôn có) + `Accept-Language`, `Accept`, `User-Agent` (đổi được); `MaxPartBodySize` 30 MiB;
+  `MaxItems` 20; `AllowedPathPrefixes` `api/`.
 - Ngoài phạm vi: phụ thuộc giữa các item (`dependsOn`); ghi backlog.
 - Chia đợt: đợt 1 = `Contracts` + `Http` (client, wire dùng chung) + chuyển `Integration`; đợt 2 = `Http.AspNetCore`
   (convention + endpoint batch); đợt 3 = `Http.Generator` (đã làm).
@@ -134,22 +141,35 @@ Chi tiết dùng và ghi chú host (IIS, Cloudflare) ở [README của gói](../
 
 - Chạy **tuần tự** theo thứ tự part nhận được; đọc part tiếp theo chỉ sau khi item trước xong.
 - `UseTqkBatch` đặt sau `UseTqkRequestId`, TRƯỚC exception wrapper/routing/auth; item chạy qua phần pipeline phía sau
-  (`next`) với `HttpContext` con dựng từ `FeatureCollection` mới (chỉ dùng chung feature kết nối/TLS/lifetime).
+  (`next`) với `HttpContext` con dựng từ `FeatureCollection` mới (chỉ dùng chung feature kết nối/TLS/lifetime và
+  `IHttpBodyControlFeature`). Middleware đặt TRƯỚC `UseTqkBatch` (rate limit, CORS, log) chạy MỘT lần cho cả batch;
+  routing/auth đã chạy trên request batch thì ghi cảnh báo một lần.
 - Mỗi item một DI scope riêng, một `HttpContext` con: header được phép kế thừa từ batch (whitelist cấu hình, mặc định
-  `Authorization`, `Cookie`, `Accept-Language`, `Accept`, `User-Agent`; header của part thắng). Xác thực **chạy lại
-  từng item** từ header kế thừa (auth middleware đứng sau batch); `User` khởi đầu bằng `User` của batch.
+  `Authorization`, `Cookie`, `Accept-Language`, `Accept`, `User-Agent`; header của part thắng, trừ `Host` và header
+  hop-by-hop `Connection`, `Transfer-Encoding`, `Expect`, `Upgrade`, `Keep-Alive`, `TE`, `Trailer`, `Proxy-*` bị bỏ).
+  Xác thực **chạy lại từng item** từ header kế thừa (auth middleware đứng sau batch); `User` khởi đầu bằng `User` của
+  batch. Danh tính: xem "Một batch một danh tính" ở tóm tắt.
+- Item chạy lần lượt: item chậm (hoặc download client đọc chậm) làm trễ các item sau; response batch đã bắt đầu thì
+  status ngoài luôn 200.
+- Feature con giống Kestrel: `IHttpMaxRequestBodySizeFeature` riêng mỗi item (khởi đầu `MaxPartBodySize`, chỉ đọc khi
+  đã đọc body) để `[RequestSizeLimit]` có tác dụng; đọc/ghi đồng bộ theo `AllowSynchronousIO`; status/header chỉ đọc
+  sau khi bắt đầu ghi; hoàn tất item thì complete `PipeWriter`; head part response không có `Content-Length` (boundary
+  đóng khung body). Không hỗ trợ trailer/upgrade/WebSocket. `IHttpContextAccessor` trỏ vào item khi item chạy.
 - Body upload của part truyền cho item dưới dạng stream forward-only (không buffer); response của item ghi thẳng ra
   output thành một part rồi flush (không buffer), status riêng trong part.
 - Lỗi xảy ra sau khi part response đã bắt đầu ghi: abort kết nối (client sẽ báo lỗi item đó và các item sau).
 - Giới hạn: `MaxItems` (mặc định 20). Vì đọc stream không buffer nên chỉ biết vượt khi item thừa tới, lúc các item
   trước đã chạy: **mỗi item vượt nhận 413 `BATCH_TOO_LARGE` cấp item** (lệch so với dự định "cấp batch").
   Body mỗi item `MaxPartBodySize` mặc định 30 MiB (bằng giới hạn request mặc định của Kestrel), tính cả upload,
-  null = không giới hạn; head part tối đa 64 KiB (wire reader). `MaxRequestBodySize` nới giới hạn request cho riêng
+  null = không giới hạn; head `application/http` tối đa 64 KiB / 100 header, header part tối đa 16 KiB / 100 dòng;
+  delimiter chỉ tính ở đầu dòng và theo sau là `--`, LWSP hoặc CRLF; tìm delimiter tuyến tính (không quét lại). `MaxRequestBodySize` nới giới hạn request cho riêng
   batch.
 - Lỗi cấp batch (JSON `ApiErrorResponse`): không phải POST → 405, không phải `multipart/mixed` → 415, body hỏng trước
   khi có output → 400; các lỗi này dùng mã `VALIDATION_FAILED`.
 - Không batch lồng: item trỏ vào chính `BatchPath` → item 400 `BATCH_NESTED_NOT_ALLOWED`.
-- Whitelist tiền tố path (mặc định `api/`, rỗng = cho hết); ngoài whitelist → item 403 `BATCH_PATH_NOT_ALLOWED`.
+- Whitelist tiền tố path (mặc định `api/`, rỗng = cho hết, so theo ranh giới segment); ngoài whitelist → item 403
+  `BATCH_PATH_NOT_ALLOWED`. Target không phải path thường (`http://...`, `//...`, `\`, segment `.`/`..`, `%2E`/`%2F`/
+  `%5C`) → item 400 `VALIDATION_FAILED`.
 - Exception chưa ghi gì → item 500 `INTERNAL_ERROR` (exception wrapper chạy trong `next` thường đã xử lý trước).
 - `X-Batch-Continue-On-Error: false` → sau item lỗi đầu tiên, các item còn lại trả 424 `BATCH_ITEM_SKIPPED`.
 - RequestId con: `<batchId>:<itemId>` (đặt cho `GetRequestId()`, `TraceIdentifier` và header `X-Request-Id` của part).

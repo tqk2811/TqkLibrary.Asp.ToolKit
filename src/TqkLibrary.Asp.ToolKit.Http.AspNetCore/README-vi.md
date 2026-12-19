@@ -63,6 +63,31 @@ Mỗi item chạy qua mọi thứ đăng ký **sau** `UseTqkBatch`, tuần tự 
 Gọi `UseRouting`/`UseAuthentication`/`UseAuthorization` tường minh sau `UseTqkBatch`: không gọi thì `WebApplication`
 tự thêm chúng ở đầu pipeline, trước batch, và item sẽ không được route.
 
+Middleware đăng ký **trước** `UseTqkBatch` (rate limit, CORS, log request...) chạy **một lần cho cả batch**, không
+phải từng item: rate limiter đặt ở đó đếm batch 20 item là một request. Chính sách cần áp cho từng item thì đặt sau
+`UseTqkBatch`. Routing hoặc xác thực đã chạy trên request batch thì middleware ghi cảnh báo một lần.
+
+Một batch một danh tính: mọi item chạy dưới người gọi batch. `Authorization` và `Cookie` luôn kế thừa từ request
+batch, kể cả khi bị bỏ khỏi `InheritedHeaders` (các mục khác đổi tuỳ ý); part tự mang `Authorization` hoặc `Cookie`
+nhận 400 `VALIDATION_FAILED`. Client không chép hai header này vào part và ném lỗi ở `Add` nếu request có
+`Authorization`/`Cookie` khác của batch. Mỗi user một batch riêng. Part không thay được `Host` và header hop-by-hop.
+
+Mặc định (đổi được qua `TqkBatchOptions`): `InheritedHeaders` = `Authorization`, `Cookie` (luôn có) +
+`Accept-Language`, `Accept`, `User-Agent`; `MaxPartBodySize` = 30 MiB; `MaxItems` = 20; `AllowedPathPrefixes` =
+`api/` (so theo ranh giới segment: `api` cho `api` và `api/...`, không cho `apix`).
+
+Lưu ý:
+
+- Item chạy lần lượt: item chậm, hoặc download mà client đọc chậm, làm trễ mọi item sau.
+- Response batch đã bắt đầu (đã ghi head item đầu) thì status ngoài luôn là 200; lỗi tính theo item, hoặc abort kết nối.
+- Mỗi item có `IHttpMaxRequestBodySizeFeature` riêng, khởi đầu bằng `MaxPartBodySize`, nên `[RequestSizeLimit]` có tác
+  dụng theo item; cả batch vẫn chịu giới hạn request của server.
+- Đọc/ghi body đồng bộ theo `AllowSynchronousIO` của request batch (dùng chung với item).
+- Status và header của item chỉ đọc sau khi item bắt đầu ghi, như Kestrel. Head part không có `Content-Length`.
+- Không có trailer, upgrade kết nối hay WebSocket trong batch.
+- `IHttpContextAccessor.HttpContext` trỏ vào item khi item chạy rồi trả về batch; việc nền item bỏ lại sẽ thấy context batch.
+- Giới hạn parser: header part 100 dòng / 16 KiB, head `application/http` 100 header / 64 KiB.
+
 Lỗi: xem bảng trong [README.md](README.md#batch-endpoint) (mã `BATCH_TOO_LARGE`, `BATCH_NESTED_NOT_ALLOWED`,
 `BATCH_PATH_NOT_ALLOWED`, `BATCH_ITEM_SKIPPED`; lỗi sau khi item đã ghi thì abort kết nối). Item không atomic.
 

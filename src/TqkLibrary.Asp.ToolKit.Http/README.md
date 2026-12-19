@@ -50,6 +50,8 @@ await using Stream stream = await file.OpenAsync(ct);   // bound to the connecti
 ```
 
 - One request, one `application/http` part per item (`Content-ID: <id>`); the server runs them in wire order, not atomically.
+- One identity per batch: items never carry `Authorization`/`Cookie` (the batch request does); `Add` throws when a
+  request has one that differs from the batch's own. Use separate batches for different users.
 - Stream items (a non-JSON request body, or `AsStream()`) are moved to the END of the batch, after every JSON item,
   keeping their relative order, so they run after JSON items added later.
 - JSON items are read by `SendAsync`; stream items are read forward-only: read a stream to end or dispose it
