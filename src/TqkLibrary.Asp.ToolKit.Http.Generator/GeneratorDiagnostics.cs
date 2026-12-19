@@ -14,6 +14,9 @@ namespace TqkLibrary.Asp.ToolKit.Http.Generator
         static DiagnosticDescriptor Error(string id, string title, string message)
             => new(id, title, message, Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
 
+        static DiagnosticDescriptor Warning(string id, string title, string message)
+            => new(id, title, message, Category, DiagnosticSeverity.Warning, isEnabledByDefault: true);
+
         public static readonly DiagnosticDescriptor NotInterface = Error("TQKHTTP001",
             "Contract type must be an interface", "Contract type '{0}' must be an interface");
 
@@ -62,9 +65,21 @@ namespace TqkLibrary.Asp.ToolKit.Http.Generator
         public static readonly DiagnosticDescriptor UnknownHttpMethod = Error("TQKHTTP016",
             "Unknown HTTP method attribute", "'{0}' uses '{1}'; the generated client only knows ApiGet/ApiPost/ApiPut/ApiPatch/ApiDelete");
 
+        public static readonly DiagnosticDescriptor RequestNameClash = Error("TQKHTTP017",
+            "Two operations map to the same request method", "'{0}' and '{1}' both map to request method '{2}' with the same parameter types (the 'Async' suffix and CancellationToken are dropped); rename one of them");
+
+        public static readonly DiagnosticDescriptor ConflictingDuplicate = Error("TQKHTTP018",
+            "Same method in two contracts with different routes", "'{0}' is declared by more than one contract with a different HTTP method or route ('{1}' and '{2}'); the client class can implement only one");
+
+        public static readonly DiagnosticDescriptor BatchMemberTaken = Warning("TQKHTTP019",
+            "Client class already has a Batch member", "Class '{0}' already declares a member named 'Batch': the typed Batch() accessor is not generated (create '{0}Batch' directly)");
+
+        public static readonly DiagnosticDescriptor BatchMethodNameTaken = Warning("TQKHTTP020",
+            "Batch method name taken by BatchBuilder", "Operation '{0}' maps to batch method '{1}', a member of BatchBuilder: the typed batch has no method for it (use Add on a request built by hand)");
+
         public static readonly ImmutableArray<DiagnosticDescriptor> All = ImmutableArray.Create(
             NotInterface, NoHttpMethod, BadReturnType, TwoBodies, BodyOnGet, UnknownRouteParameter, UnboundRouteParameter,
             BadRouteTemplate, UnsupportedMember, StreamSubtype, ComplexValue, RefParameter, NotPartial, NotBaseApi,
-            NestedOrGeneric, UnknownHttpMethod);
+            NestedOrGeneric, UnknownHttpMethod, RequestNameClash, ConflictingDuplicate, BatchMemberTaken, BatchMethodNameTaken);
     }
 }

@@ -216,22 +216,41 @@ namespace TqkLibrary.Asp.ToolKit.Http.Generator.Helpers
                 IsImplementedByUser(method));
         }
 
-        /// <summary>The client class (or a base class) already has a public instance method with the same name and parameter types.</summary>
+        /// <summary>
+        /// The client class (or a base class) already has a public instance method with the same name and parameter
+        /// types, or implements the contract method explicitly (<c>Task&lt;T&gt; IContract.GetAsync(...)</c>).
+        /// </summary>
         bool IsImplementedByUser(IMethodSymbol method)
         {
+            // Explicit implementation: the interface list comes from the generated part, which is not compiled yet,
+            // so Roslyn may not have bound it to the interface: match the name, the interface and the parameter types.
+            foreach (IMethodSymbol candidate in _clientClass.GetMembers().OfType<IMethodSymbol>())
+            {
+                if (candidate.MethodKind != MethodKind.ExplicitInterfaceImplementation && !candidate.ExplicitInterfaceImplementations.Any()) continue;
+                bool bound = candidate.ExplicitInterfaceImplementations.Any(x => SymbolEqualityComparer.Default.Equals(x.OriginalDefinition, method.OriginalDefinition));
+                bool named = candidate.Name == method.ContainingType.ToDisplayString() + "." + method.Name
+                    || candidate.Name.EndsWith("." + method.ContainingType.Name + "." + method.Name, StringComparison.Ordinal)
+                    || candidate.Name == method.ContainingType.Name + "." + method.Name;
+                if ((bound || named) && SameParameters(candidate, method)) return true;
+            }
             for (INamedTypeSymbol? type = _clientClass; type is not null; type = type.BaseType)
             {
                 foreach (IMethodSymbol candidate in type.GetMembers(method.Name).OfType<IMethodSymbol>())
                 {
-                    if (candidate.IsStatic || candidate.Parameters.Length != method.Parameters.Length) continue;
+                    if (candidate.IsStatic) continue;
                     if (!ReferenceEquals(type, _clientClass) && candidate.DeclaredAccessibility != Accessibility.Public) continue;
-                    bool same = true;
-                    for (int i = 0; i < method.Parameters.Length && same; i++)
-                        same = SymbolEqualityComparer.Default.Equals(candidate.Parameters[i].Type, method.Parameters[i].Type);
-                    if (same) return true;
+                    if (SameParameters(candidate, method)) return true;
                 }
             }
             return false;
+        }
+
+        static bool SameParameters(IMethodSymbol a, IMethodSymbol b)
+        {
+            if (a.Parameters.Length != b.Parameters.Length) return false;
+            for (int i = 0; i < a.Parameters.Length; i++)
+                if (!SymbolEqualityComparer.Default.Equals(a.Parameters[i].Type, b.Parameters[i].Type)) return false;
+            return true;
         }
 
         static string RequestName(string methodName)
@@ -252,6 +271,22 @@ namespace TqkLibrary.Asp.ToolKit.Http.Generator.Helpers
             if (value is string s) return SymbolDisplay.FormatLiteral(s, true);
             if (value is char c) return SymbolDisplay.FormatLiteral(c, true);
             if (value is bool b) return b ? "true" : "false";
+            // FormatPrimitive gives "NaN", "Infinity"... which are not C# literals, and a decimal needs its suffix.
+            if (value is double d)
+            {
+                if (double.IsNaN(d)) return "double.NaN";
+                if (double.IsPositiveInfinity(d)) return "double.PositiveInfinity";
+                if (double.IsNegativeInfinity(d)) return "double.NegativeInfinity";
+                return $"({TypeName(parameter.Type)})({d.ToString("R", System.Globalization.CultureInfo.InvariantCulture)}d)";
+            }
+            if (value is float f)
+            {
+                if (float.IsNaN(f)) return "float.NaN";
+                if (float.IsPositiveInfinity(f)) return "float.PositiveInfinity";
+                if (float.IsNegativeInfinity(f)) return "float.NegativeInfinity";
+                return $"({TypeName(parameter.Type)})({f.ToString("R", System.Globalization.CultureInfo.InvariantCulture)}f)";
+            }
+            if (value is decimal m) return $"({TypeName(parameter.Type)})({m.ToString(System.Globalization.CultureInfo.InvariantCulture)}m)";
             return $"({TypeName(parameter.Type)})({SymbolDisplay.FormatPrimitive(value, quoteStrings: false, useHexadecimalNumbers: false)})";
         }
 

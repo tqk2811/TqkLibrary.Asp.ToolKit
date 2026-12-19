@@ -19,5 +19,9 @@ namespace TqkLibrary.Asp.ToolKit.Http.Generator.Models
         string RouteTemplate,
         EquatableArray<RouteSegment> Route,
         EquatableArray<ParameterModel> Parameters,
-        bool IsImplementedByUser);
+        bool IsImplementedByUser)
+    {
+        /// <summary>The typed batch has no method for it (its name is taken by a <c>BatchBuilder</c> member).</summary>
+        public bool SkipBatchMethod { get; init; }
+    }
 }

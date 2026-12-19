@@ -20,7 +20,7 @@ namespace TqkLibrary.Asp.ToolKit.Http.Generator.Tests.Contracts
         Task DeleteAsync(int id);
 
         [ApiGet("count")]
-        Task<int> CountAsync();
+        Task<int> TotalAsync();
 
         [ApiGet("files/{*path}")]
         Task<Stream> DownloadAsync(string path, int size);

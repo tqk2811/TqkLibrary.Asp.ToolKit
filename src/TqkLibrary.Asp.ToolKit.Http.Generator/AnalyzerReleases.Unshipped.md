@@ -21,3 +21,7 @@ TQKHTTP013 | TqkLibrary.Asp.ToolKit.Http.Generator | Error | GeneratorDiagnostic
 TQKHTTP014 | TqkLibrary.Asp.ToolKit.Http.Generator | Error | GeneratorDiagnostics
 TQKHTTP015 | TqkLibrary.Asp.ToolKit.Http.Generator | Error | GeneratorDiagnostics
 TQKHTTP016 | TqkLibrary.Asp.ToolKit.Http.Generator | Error | GeneratorDiagnostics
+TQKHTTP017 | TqkLibrary.Asp.ToolKit.Http.Generator | Error | GeneratorDiagnostics
+TQKHTTP018 | TqkLibrary.Asp.ToolKit.Http.Generator | Error | GeneratorDiagnostics
+TQKHTTP019 | TqkLibrary.Asp.ToolKit.Http.Generator | Warning | GeneratorDiagnostics
+TQKHTTP020 | TqkLibrary.Asp.ToolKit.Http.Generator | Warning | GeneratorDiagnostics

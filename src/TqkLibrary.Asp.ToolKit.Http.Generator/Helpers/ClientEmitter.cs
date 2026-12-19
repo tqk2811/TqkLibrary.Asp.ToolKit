@@ -7,7 +7,7 @@ using TqkLibrary.Asp.ToolKit.Http.Generator.Models;
 
 namespace TqkLibrary.Asp.ToolKit.Http.Generator.Helpers
 {
-    /// <summary>Writes the partial client class and its <c>XxxRequests</c> factory class.</summary>
+    /// <summary>Writes the partial client class, its typed batch <c>XxxBatch</c> and the hidden request factories.</summary>
     internal sealed class ClientEmitter
     {
         const string Http = "global::TqkLibrary.Asp.ToolKit.Http";
@@ -18,11 +18,14 @@ namespace TqkLibrary.Asp.ToolKit.Http.Generator.Helpers
         readonly string _accessibility;
         readonly IReadOnlyList<string> _contracts;
         readonly IReadOnlyList<OperationModel> _operations;
+        readonly bool _emitBatchAccessor;
         readonly StringBuilder _sb = new();
         int _indent;
 
-        public ClientEmitter(string? @namespace, string className, string accessibility, IReadOnlyList<string> contracts, IReadOnlyList<OperationModel> operations)
+        /// <param name="emitBatchAccessor">False when the client class already has a member named <c>Batch</c>.</param>
+        public ClientEmitter(string? @namespace, string className, string accessibility, IReadOnlyList<string> contracts, IReadOnlyList<OperationModel> operations, bool emitBatchAccessor)
         {
+            _emitBatchAccessor = emitBatchAccessor;
             _namespace = @namespace;
             _className = className;
             _accessibility = accessibility;
@@ -30,7 +33,10 @@ namespace TqkLibrary.Asp.ToolKit.Http.Generator.Helpers
             _operations = operations;
         }
 
-        string RequestsClass => _className + "Requests";
+        /// <summary>Hidden static class holding the request factories (shared by the client methods and the typed batch).</summary>
+        string RequestsClass => "__" + _className + "_Requests";
+
+        string BatchClass => _className + "Batch";
 
         public string Emit()
         {
@@ -44,44 +50,78 @@ namespace TqkLibrary.Asp.ToolKit.Http.Generator.Helpers
             }
             EmitClient();
             Line();
+            EmitBatch();
+            Line();
             EmitRequests();
             if (_namespace is not null) Close();
             return _sb.ToString();
         }
 
+        string RequestsRef => (_namespace is null ? "global::" : "global::" + _namespace + ".") + RequestsClass;
+
         void EmitClient()
         {
             Line($"partial class {_className} : {string.Join(", ", _contracts)}");
             Open();
-            Line($"{RequestsClass}? __requests;");
-            Line();
-            Line("/// <summary>Request factories of the contract methods, to send alone or add to a batch (<c>batch.Add(client.Requests.Xxx(...))</c>).</summary>");
-            Line($"public {RequestsClass} Requests => __requests ??= new {RequestsClass}(this);");
+            if (_emitBatchAccessor)
+            {
+                Line($"/// <summary>Starts a typed batch sent to <c>BatchPath</c>: one method per contract operation adds the item and returns its handle.</summary>");
+                Line($"public new {BatchClass} Batch() => new {BatchClass}(this);");
+                Line();
+                Line($"/// <summary>Starts a typed batch sent to <paramref name=\"batchPath\"/>.</summary>");
+                Line($"public new {BatchClass} Batch(string batchPath) => new {BatchClass}(this, batchPath);");
+            }
             foreach (OperationModel operation in _operations.Where(x => !x.IsImplementedByUser))
             {
                 Line();
                 Line($"/// <summary>Calls {Xml(operation.HttpMethod)} <c>{Xml(operation.RouteTemplate)}</c>.</summary>");
                 Line($"public {operation.ReturnTypeName} {operation.MethodName}({DeclareParameters(operation.Parameters)})");
-                Indent($"=> Requests.{operation.RequestName}({string.Join(", ", operation.Parameters.Where(x => !x.IsCancellationToken).Select(x => x.Identifier))})"
+                Indent($"=> {RequestsRef}.{operation.RequestName}({string.Join(", ", new[] { "this" }.Concat(operation.Parameters.Where(x => !x.IsCancellationToken).Select(x => x.Identifier)))})"
                     + $".ExecuteAsync({operation.Parameters.FirstOrDefault(x => x.IsCancellationToken)?.Identifier ?? "default"});");
+            }
+            Close();
+        }
+
+        void EmitBatch()
+        {
+            Line($"/// <summary>Typed batch of <see cref=\"{_className}\"/>: each method adds the contract call with the same name (without <c>Async</c>) and returns its handle; read the results after <c>SendAsync</c>.</summary>");
+            Line($"{_accessibility} sealed class {BatchClass} : {Http}.Batch.BatchBuilder");
+            Open();
+            Line($"public {BatchClass}({_className} client) : base(client, client.BatchPath)");
+            Open();
+            Close();
+            Line();
+            Line($"public {BatchClass}({_className} client, string batchPath) : base(client, batchPath)");
+            Open();
+            Close();
+            foreach (OperationModel operation in _operations.Where(x => !x.SkipBatchMethod))
+            {
+                string handleType = operation.Kind switch
+                {
+                    ResultKind.Void => $"{Http}.Batch.BatchVoidResultHandle",
+                    ResultKind.Stream => $"{Http}.Batch.BatchStreamHandle",
+                    _ => $"{Http}.Batch.BatchResultHandle<{operation.ResultTypeName}>",
+                };
+                List<ParameterModel> parameters = operation.Parameters.Where(x => !x.IsCancellationToken).ToList();
+                Line();
+                Line($"/// <summary>Adds {Xml(operation.HttpMethod)} <c>{Xml(operation.RouteTemplate)}</c> ({Xml(operation.MethodName)}) to the batch.</summary>");
+                Line($"public {handleType} {operation.RequestName}({DeclareParameters(parameters)})");
+                Indent($"=> {Http}.Requests.Helpers.ApiRequestBatchExtensions.Add(this, {RequestsRef}.{operation.RequestName}({string.Join(", ", new[] { "this.Api" }.Concat(parameters.Select(x => x.Identifier)))}));");
             }
             Close();
         }
 
         void EmitRequests()
         {
-            Line($"/// <summary>Request factories of <see cref=\"{_className}\"/>: each builds the call of the contract method with the same name (without <c>Async</c>) without sending it.</summary>");
-            Line($"{_accessibility} sealed class {RequestsClass}");
+            Line($"/// <summary>Request factories of <see cref=\"{_className}\"/> (generated, not meant to be called by hand).</summary>");
+            Line("[global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]");
+            Line($"internal static class {RequestsClass}");
             Open();
-            Line($"readonly {Http}.BaseApi _api;");
-            Line();
-            Line($"public {RequestsClass}({Http}.BaseApi api)");
-            Open();
-            Line("_api = api ?? throw new global::System.ArgumentNullException(nameof(api));");
-            Close();
+            bool first = true;
             foreach (OperationModel operation in _operations)
             {
-                Line();
+                if (!first) Line();
+                first = false;
                 EmitFactory(operation);
             }
             Close();
@@ -96,33 +136,34 @@ namespace TqkLibrary.Asp.ToolKit.Http.Generator.Helpers
                 _ => $"{Http}.Requests.ApiRequest<{operation.ResultTypeName}>",
             };
             List<ParameterModel> parameters = operation.Parameters.Where(x => !x.IsCancellationToken).ToList();
-            Line($"/// <summary>Prepares {Xml(operation.HttpMethod)} <c>{Xml(operation.RouteTemplate)}</c> ({Xml(operation.MethodName)}).</summary>");
-            Line($"public {requestType} {operation.RequestName}({DeclareParameters(parameters)})");
+            // Locals use a prefix no contract parameter is expected to have.
+            Line($"public static {requestType} {operation.RequestName}({string.Join(", ", new[] { $"{Http}.BaseApi __tqk_api" }.Concat(parameters.Select(DeclareParameter)))})");
             Open();
-            Line($"string __path = {PathExpression(operation)};");
+            Line($"string __tqk_path = {PathExpression(operation)};");
             List<ParameterModel> queries = parameters.Where(x => x.Source == ParameterSource.Query).ToList();
             if (queries.Count > 0)
             {
-                Line($"{Http}.UrlBuilder __query = new {Http}.UrlBuilder(\"?\");");
+                Line($"{Http}.UrlBuilder __tqk_query = new {Http}.UrlBuilder(\"?\");");
                 foreach (ParameterModel query in queries)
-                    Line($"__query.WithParamIfNotNull({Literal(query.WireName)}, {Helper}.Query({query.Identifier}));");
-                Line($"__path = {Helper}.Url(__path, __query);");
+                    Line($"__tqk_query.WithParamIfNotNull({Literal(query.WireName)}, {Helper}.Query({query.Identifier}));");
+                Line($"__tqk_path = {Helper}.Url(__tqk_path, __tqk_query);");
             }
-            Line($"{Http}.RequestBuilder __builder = _api.CreateRequest().WithUrl(__path, new global::System.Net.Http.HttpMethod({Literal(operation.HttpMethod)}));");
+            Line($"{Http}.RequestBuilder __tqk_builder = __tqk_api.CreateRequest().WithUrl(__tqk_path, new global::System.Net.Http.HttpMethod({Literal(operation.HttpMethod)}));");
             foreach (ParameterModel header in parameters.Where(x => x.Source == ParameterSource.Header))
             {
-                Line($"string? __header_{header.Identifier.TrimStart('@')} = {Helper}.Header({header.Identifier});");
-                Line($"if (__header_{header.Identifier.TrimStart('@')} is not null) __builder.WithHeader({Literal(header.WireName)}, __header_{header.Identifier.TrimStart('@')});");
+                string local = "__tqk_header_" + header.Identifier.TrimStart('@');
+                Line($"string? {local} = {Helper}.Header({header.Identifier});");
+                Line($"if ({local} is not null) __tqk_builder.WithHeader({Literal(header.WireName)}, {local});");
             }
             ParameterModel? body = parameters.FirstOrDefault(x => x.Source == ParameterSource.Body);
             if (body is not null)
             {
                 if (body.IsStream)
-                    Line($"if ((object?){body.Identifier} is not null) __builder.WithBody({Helper}.StreamBody({body.Identifier}), dispose: false);");
+                    Line($"if ((object?){body.Identifier} is not null) __tqk_builder.WithBody({Helper}.StreamBody({body.Identifier}), dispose: false);");
                 else
-                    Line($"if ((object?){body.Identifier} is not null) __builder.WithJsonBody({body.Identifier});");
+                    Line($"if ((object?){body.Identifier} is not null) __tqk_builder.WithJsonBody({body.Identifier});");
             }
-            Line($"return new {requestType}(__builder);");
+            Line($"return new {requestType}(__tqk_builder);");
             Close();
         }
 
@@ -144,7 +185,7 @@ namespace TqkLibrary.Asp.ToolKit.Http.Generator.Helpers
                 if (segment.IsCatchAll)
                     parts.Add($"{Helper}.CatchAllRoute({parameter.Identifier}, {Literal(segment.Name)}, {(segment.IsOptional ? "true" : "false")})");
                 else if (segment.IsOptional)
-                    parts.Add($"{Helper}.OptionalRoute({parameter.Identifier})");
+                    parts.Add($"{Helper}.OptionalRoute({parameter.Identifier}, {Literal(segment.Name)})");
                 else
                     parts.Add($"{Helper}.Route({parameter.Identifier}, {Literal(segment.Name)})");
             }
@@ -152,9 +193,10 @@ namespace TqkLibrary.Asp.ToolKit.Http.Generator.Helpers
             return hasOptional ? $"{Helper}.Path({joined})" : joined;
         }
 
-        static string DeclareParameters(IEnumerable<ParameterModel> parameters)
-            => string.Join(", ", parameters.Select(x =>
-                (x.IsParams ? "params " : "") + x.TypeName + " " + x.Identifier + (x.DefaultValue is null ? "" : " = " + x.DefaultValue)));
+        static string DeclareParameters(IEnumerable<ParameterModel> parameters) => string.Join(", ", parameters.Select(DeclareParameter));
+
+        static string DeclareParameter(ParameterModel x)
+            => (x.IsParams ? "params " : "") + x.TypeName + " " + x.Identifier + (x.DefaultValue is null ? "" : " = " + x.DefaultValue);
 
         static string Literal(string value) => SymbolDisplay.FormatLiteral(value, quote: true);
 

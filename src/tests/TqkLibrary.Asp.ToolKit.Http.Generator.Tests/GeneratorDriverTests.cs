@@ -62,8 +62,10 @@ namespace TqkLibrary.Asp.ToolKit.Http.Generator.Tests
                 """);
             AssertClean(run);
             string source = run.GeneratedSources[0];
-            Assert.Contains("public global::TqkLibrary.Asp.ToolKit.Http.Requests.ApiStreamRequest Download()", source);
-            Assert.Contains("public global::TqkLibrary.Asp.ToolKit.Http.Requests.ApiRequest<global::N.Dto> Base(int id)", source);
+            Assert.Contains("public global::TqkLibrary.Asp.ToolKit.Http.Batch.BatchStreamHandle Download()", source);
+            Assert.Contains("public global::TqkLibrary.Asp.ToolKit.Http.Batch.BatchResultHandle<global::N.Dto> Base(int id)", source);
+            Assert.Contains("public new ClientBatch Batch()", source);
+            Assert.DoesNotContain("Requests =>", source);
             Assert.Contains("\"api/things/base/\"", source);
             Assert.Contains("\"root/\"", source);
             Assert.Contains("\"api/c/{literal}/x\"", source);
@@ -77,7 +79,8 @@ namespace TqkLibrary.Asp.ToolKit.Http.Generator.Tests
                 [GenerateApiClient(typeof(IC))] internal partial class Client : BaseApi { public Client(HttpClient h) : base(h) { } }
                 """);
             AssertClean(run);
-            Assert.Contains("internal sealed class ClientRequests", run.GeneratedSources[0]);
+            Assert.Contains("internal sealed class ClientBatch", run.GeneratedSources[0]);
+            Assert.Contains("internal static class __Client_Requests", run.GeneratedSources[0]);
         }
 
         [Fact]
@@ -85,8 +88,98 @@ namespace TqkLibrary.Asp.ToolKit.Http.Generator.Tests
         {
             GeneratorRunner run = Run(
                 "public interface IC { [ApiGet(\"x\")] Task<string> GetAsync(int id); }",
-                "[GenerateApiClient(typeof(IC))] public partial class Client : BaseApi { public Client(HttpClient h) : base(h) { } public Task<string> GetAsync(int id) => Requests.Get(id + 1).ExecuteAsync(); }");
+                "[GenerateApiClient(typeof(IC))] public partial class Client : BaseApi { public Client(HttpClient h) : base(h) { } public Task<string> GetAsync(int id) => Task.FromResult(\"own\"); }");
             AssertClean(run);
+            Assert.DoesNotContain("public global::System.Threading.Tasks.Task<string> GetAsync(", run.GeneratedSources[0]);
+        }
+
+        [Fact]
+        public void ExplicitlyImplementedMethod_IsNotGenerated()
+        {
+            GeneratorRunner run = Run(
+                "public interface IC { [ApiGet(\"x\")] Task<string> GetAsync(int id); }",
+                "[GenerateApiClient(typeof(IC))] public partial class Client : BaseApi { public Client(HttpClient h) : base(h) { } Task<string> IC.GetAsync(int id) => Task.FromResult(\"own\"); }");
+            AssertClean(run);
+            Assert.DoesNotContain("public global::System.Threading.Tasks.Task<string> GetAsync(", run.GeneratedSources[0]);
+        }
+
+        [Fact]
+        public void AttributeOnTwoPartialDeclarations_GeneratesOnce()
+        {
+            GeneratorRunner run = Run("""
+                public interface IC { [ApiGet("x")] Task<string> GetAsync(); }
+                public interface IC2 { [ApiGet("y")] Task<string> OtherAsync(); }
+                """,
+                "[GenerateApiClient(typeof(IC))] public partial class Client : BaseApi { public Client(HttpClient h) : base(h) { } }\n"
+                + "[GenerateApiClient(typeof(IC2))] public partial class Client { }");
+            AssertClean(run);
+            Assert.Contains("OtherAsync", run.GeneratedSources[0]);
+        }
+
+        [Fact]
+        public void SpecialDefaultValues_Compile()
+        {
+            GeneratorRunner run = Run("""
+                public interface IC
+                {
+                    [ApiGet("x")] Task<string> GetAsync(double d = double.NaN, double n = double.NegativeInfinity, float f = float.PositiveInfinity,
+                        decimal m = 79228162514264337593543950335m, decimal small = 0.1m, double plain = 0.1);
+                }
+                """);
+            AssertClean(run);
+            Assert.Contains("double.NaN", run.GeneratedSources[0]);
+            Assert.Contains("79228162514264337593543950335m", run.GeneratedSources[0]);
+        }
+
+        [Fact]
+        public void ParameterNamesOfGeneratedLocals_Compile()
+        {
+            GeneratorRunner run = Run("""
+                public interface IC
+                {
+                    [ApiPost("{__path}")] Task<string> PostAsync(string __path, string? __query, [ApiFromHeader("X-B")] string? __builder, string? _api, [ApiFromBody] string? api);
+                }
+                """);
+            AssertClean(run);
+        }
+
+        [Fact]
+        public void BatchMemberOfUser_WarnsAndKeepsIt()
+        {
+            GeneratorRunner run = Run(
+                "public interface IC { [ApiGet(\"x\")] Task<string> GetAsync(); }",
+                "[GenerateApiClient(typeof(IC))] public partial class Client : BaseApi { public Client(HttpClient h) : base(h) { } public new int Batch => 1; }");
+            Assert.Contains(run.GeneratorDiagnostics, x => x.Id == "TQKHTTP019");
+            Assert.True(run.CompilationDiagnostics.IsEmpty, run.Describe());
+            Assert.DoesNotContain("Batch()", run.GeneratedSources[0]);
+        }
+
+        [Fact]
+        public void OperationNamedLikeBatchBuilderMember_WarnsAndSkipsBatchMethod()
+        {
+            GeneratorRunner run = Run("public interface IC { [ApiGet(\"x\")] Task<int> CountAsync(); [ApiGet(\"y\")] Task<int> TotalAsync(); }");
+            Assert.Contains(run.GeneratorDiagnostics, x => x.Id == "TQKHTTP020");
+            Assert.True(run.CompilationDiagnostics.IsEmpty, run.Describe());
+            Assert.Contains("CountAsync(", run.GeneratedSources[0]);
+            Assert.Contains("BatchResultHandle<int> Total()", run.GeneratedSources[0]);
+        }
+
+        [Fact]
+        public void TwoOperationsSameRequestName_ReportsDiagnostic()
+        {
+            AssertDiagnostic(Run("public interface IC { [ApiGet(\"a\")] Task<string> GetAsync(int id); [ApiGet(\"b\")] Task<string> Get(int id); }"), "TQKHTTP017");
+            AssertDiagnostic(Run("public interface IC { [ApiGet(\"a\")] Task<string> GetAsync(int id); [ApiGet(\"b\")] Task<string> GetAsync(int id, CancellationToken ct); }"), "TQKHTTP017");
+        }
+
+        [Fact]
+        public void SameMethodTwoContractsDifferentRoute_ReportsDiagnostic()
+        {
+            GeneratorRunner run = Run("""
+                public interface IA { [ApiGet("a")] Task<string> GetAsync(int id); }
+                public interface IC { [ApiGet("b")] Task<string> GetAsync(int id); }
+                """,
+                "[GenerateApiClient(typeof(IA))][GenerateApiClient(typeof(IC))] public partial class Client : BaseApi { public Client(HttpClient h) : base(h) { } }");
+            AssertDiagnostic(run, "TQKHTTP018");
         }
 
         [Theory]

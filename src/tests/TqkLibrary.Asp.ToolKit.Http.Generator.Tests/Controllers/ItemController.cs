@@ -21,7 +21,7 @@ namespace TqkLibrary.Asp.ToolKit.Http.Generator.Tests.Controllers
 
         public Task DeleteAsync(int id) => Task.CompletedTask;
 
-        public Task<int> CountAsync() => Task.FromResult(42);
+        public Task<int> TotalAsync() => Task.FromResult(42);
 
         public Task<Stream> DownloadAsync(string path, int size)
         {
