@@ -17,34 +17,81 @@ gọi, batch request và HTTP/2. Người đọc: người viết/duy trì các 
 - **Batch wire = `multipart/mixed`** (không dùng JSON envelope; user chốt 2026-12-19): mỗi item là một part
   `application/http` chứa nguyên request/response HTTP/1.1. Lý do: dữ liệu trên dây đi tuần tự, part sau chỉ tới khi
   part trước xong, nên mang được cả body stream mà không phải nhúng base64 vào JSON.
+- **Các item trong batch ĐỘC LẬP** (user chốt 2026-12-19): batch không hứa thứ tự hay phụ thuộc giữa các item, coi
+  như chạy song song. Việc phụ thuộc nhau (upload file rồi gắn metadata) phải gọi riêng. Server chạy thế nào (song song,
+  scope riêng) là chi tiết cài đặt, không phải hợp đồng.
+- **Server chạy item song song rồi trả cùng lúc** (user chốt 2026-12-19, thay cho "chạy tuần tự"): đọc part theo thứ
+  tự trên dây, part có body nhỏ (≤ `MaxBufferedRequestSize`) được buffer và chạy ngay thành task riêng (tối đa
+  `MaxConcurrency`); part upload (body dài hơn) chạy với stream của part, part sau chỉ đọc khi upload đã đọc hết. Response
+  JSON/lỗi được buffer; download dừng ở **cổng** tại lần ghi body đầu. Khi mọi item xong hoặc đang chờ cổng: ghi hết
+  part đã buffer (theo thứ tự trên dây), rồi thả từng download một (theo thứ tự trên dây), mỗi cái stream thẳng part của
+  nó. Xem mục "Thứ tự trong batch".
 - **Batch có hỗ trợ stream** cả download (`Task<Stream>`) lẫn upload (body `Stream`) (user chốt 2026-12-19):
-  - client tự **dời item stream xuống cuối batch**, sau mọi item JSON, giữ thứ tự tương đối giữa các item stream;
-    nên thứ tự chạy của item stream khác thứ tự `Add`;
-  - item stream đọc tuần tự: item stream N chưa đọc hết hoặc chưa dispose mà đụng item N+1 thì
-    `InvalidOperationException` ghi rõ cả hai id ("read it to end, dispose it, or call Skip()"); dispose thì bỏ phần
-    còn lại;
+  - client **chỉ dời item upload** (body stream) xuống cuối request, giữ thứ tự Add giữa chúng; item JSON/form và
+    download giữ thứ tự Add (user chốt 2026-12-19, thay cho "dời mọi item stream xuống cuối"); part response ghép với
+    handle theo `Content-ID`, không theo vị trí;
+  - kết quả JSON/upload đọc theo thứ tự nào cũng được khi part đã tới (part JSON đi qua trong lúc tìm item khác được
+    buffer, giới hạn `MaxBufferedPartSize`); download đọc tuần tự với nhau theo thứ tự trên dây: download đang đứng
+    trước chưa đọc hết/dispose/`Skip()` mà đụng item sau nó thì `InvalidOperationException` ("read it to end, dispose
+    it, or call Skip()"); dispose thì bỏ phần còn lại (xả tối đa `MaxDrainBytes`, chỉ khi còn item chưa đọc);
   - `Skip()` trên `BatchItemHandle`/`BatchStreamHandle`/handle kết quả (user chốt 2026-12-19): đánh dấu bỏ item, gọi
     trước hay sau `SendAsync` đều được; tới lượt (hoặc ngay nếu đang là item hiện tại) thì body bị đọc bỏ không cần mở,
     item sau đọc được; `OpenAsync`/`GetResult` sau `Skip()` ném `InvalidOperationException`; stream đã mở thì không
     `Skip()` được, dispose để bỏ;
-  - chỉ body thật sự là stream (`StreamContent`, multipart, body `Stream` của contract) và kết quả `Task<Stream>` mới
-    bị dời xuống cuối; body đã buffer (`FormUrlEncodedContent`, `StringContent`, `ByteArrayContent`) giữ vị trí như
-    JSON (user chốt 2026-12-19);
+  - chỉ body thật sự là stream (`StreamContent`, multipart, body `Stream` của contract) mới là upload bị dời xuống
+    cuối; body đã buffer (`FormUrlEncodedContent`, `StringContent`, `ByteArrayContent`) giữ vị trí như JSON (user chốt
+    2026-12-19);
   - kết quả batch (`BatchResult`) là `IAsyncDisposable`/`IDisposable`, giữ `HttpResponseMessage`.
 - **HTTP/2 chỉ là cấu hình transport** (user chốt 2026-12-19): request mặc định Version 2.0 +
   `RequestVersionOrLower`; handler mặc định bật `EnableMultipleHttp2Connections`. Muốn chạy song song thì
-  `Task.WhenAll` các lời gọi thường; KHÔNG có chế độ batch "Parallel". Batch server vẫn có ích cho HTTP/1.1, proxy,
-  thứ tự chạy, một lượt qua pipeline (auth, rate limit).
+  `Task.WhenAll` các lời gọi thường; KHÔNG có chế độ batch "Parallel" riêng. Batch server vẫn có ích cho HTTP/1.1,
+  proxy, một lượt qua pipeline (auth, rate limit).
 - **Một batch một danh tính** (user chốt 2026-12-19): item dùng `User` của batch; `Authorization` và `Cookie` LUÔN
   kế thừa (không bỏ được khỏi `InheritedHeaders`); part tự mang `Authorization`/`Cookie` → item 400
-  `VALIDATION_FAILED`; client không chép hai header này vào part, request có giá trị khác của batch → ném lỗi ở `Add`.
+  `VALIDATION_FAILED`; client không chép hai header này vào part, request có giá trị khác của batch → ném lỗi ở `Add`
+  và kiểm lại ở `SendAsync` (token có thể đổi sau `Add`; header do `OnBeforeRequestAsync`/`CookieContainer` thêm sau
+  thì client không thấy, server vẫn chặn).
   User khác nhau dùng batch riêng.
 - **Mặc định batch server** (user chốt 2026-12-19, đổi được qua `TqkBatchOptions`): `InheritedHeaders` =
   `Authorization`, `Cookie` (luôn có) + `Accept-Language`, `Accept`, `User-Agent` (đổi được); `MaxPartBodySize` 30 MiB;
-  `MaxItems` 20; `AllowedPathPrefixes` `api/`.
+  `MaxItems` 20; `AllowedPathPrefixes` `api/`. Thêm (agent chọn 2026-12-19, user giữ mặc định): `MaxConcurrency` 8,
+  `MaxPendingStreams` 4, `PendingStreamTimeout` 30 s, `MaxBufferedRequestSize` 64 KiB, `MaxBufferedResponseSize` 1 MiB;
+  client `MaxBufferedPartSize` 32 MiB, `MaxDrainBytes` 1 MiB.
 - Ngoài phạm vi: phụ thuộc giữa các item (`dependsOn`); ghi backlog.
 - Chia đợt: đợt 1 = `Contracts` + `Http` (client, wire dùng chung) + chuyển `Integration`; đợt 2 = `Http.AspNetCore`
   (convention + endpoint batch); đợt 3 = `Http.Generator` (đã làm).
+
+## Thứ tự trong batch
+
+Hợp đồng: các item độc lập, không có thứ tự. Phần dưới chỉ mô tả cài đặt hiện tại.
+
+Ví dụ (user đưa 2026-12-19): Add 1 upload, 2 JSON, 3 download, 4 JSON.
+
+| Bước | Thứ tự | Vì sao |
+| --- | --- | --- |
+| Request trên dây | 2, 3, 4, 1 | client chỉ dời upload xuống cuối |
+| Chạy | 2, 3, 4 song song; 1 khi tới part của nó | body nhỏ được buffer nên item chạy ngay; upload đọc thẳng từ dây |
+| Item 3 | chạy tới lần ghi body đầu rồi dừng ở cổng | download không buffer |
+| Response trên dây | 2, 4, 1, 3 | part đã buffer ghi trước (theo thứ tự trên dây), download sau |
+
+- Cổng (`BatchItemGate`): response không phải JSON (`application/json`, `application/problem+json`, `+json`) dừng ở
+  lần ghi/flush body đầu; response JSON vượt `MaxBufferedResponseSize` cũng chuyển sang dừng ở cổng (phần đã buffer ghi
+  trước khi stream tiếp), không bị cắt. Response không có body thì buffer.
+- Item dừng ở cổng không chiếm chỗ `MaxConcurrency`. Đủ `MaxPendingStreams` item đang chờ thì batch ghi phần đã xong và
+  thả các download đó trước khi chạy thêm item (part sau sẽ đứng sau các download này).
+- `PendingStreamTimeout`: chờ quá hạn thì item nhận part 504 `INTERNAL_ERROR` (head chưa ghi nên thay được bằng part
+  lỗi).
+- Lỗi (exception, `HttpContext.Abort()`) trước khi byte nào của item lên dây → part lỗi 500; lỗi sau khi part đã lên
+  dây (download đã được thả) → abort kết nối.
+- Rủi ro: item chờ ở cổng giữ DI scope và mọi thứ nó đang giữ (lock, transaction) tới khi được thả; item khác cùng batch
+  chờ lock đó sẽ làm trễ cả batch tới timeout. Đừng giữ lock qua lần ghi body đầu của download.
+- `ContinueOnError = false`: sau item lỗi đầu tiên, item chưa chạy nhận 424 `BATCH_ITEM_SKIPPED`, item đang chạy vẫn
+  chạy xong.
+- Client đọc: `SendAsync` đọc các part JSON tới trước download đầu tiên; hủy (`CancellationToken`) lúc đang chờ giữa
+  hai part hoặc trong head part thì batch vẫn đọc tiếp được (reader đọc head bằng con trỏ riêng, xong mới chốt); hủy
+  giữa body JSON thì mọi item chưa đọc lỗi (với HTTP/1.1, `HttpClient` có thể đóng kết nối khi hủy). `BatchResult`
+  không thread-safe: hai lượt đọc cùng lúc → `InvalidOperationException`.
+- `OnBeforeRequestAsync`/`OnAfterRequestAsync` chạy một lần cho request batch, không chạy từng item.
 
 ## HTTP/2
 
@@ -84,7 +131,8 @@ Content-Type: application/json; charset=utf-8
 --b--
 ```
 
-Response (HTTP 200 khi bản thân batch hợp lệ), part theo đúng thứ tự request:
+Response (HTTP 200 khi bản thân batch hợp lệ), part theo thứ tự của server (xem "Thứ tự trong batch"), ghép bằng
+`Content-ID`:
 
 ```
 --r
@@ -129,8 +177,11 @@ Content-Type: application/json; charset=utf-8
 - `ApiException`: thêm `ApiError` và `RequestId` khi body lỗi là `ApiErrorResponse` (không có thì lấy `X-Request-Id`).
 - Batch: `api.Batch()` → `BatchBuilder.Add(request)` → `BatchItemHandle` → `.As<T>()` / `.AsResponse<T>()` /
   `.AsVoid()` / `.AsStream()` (phải gọi trước khi gửi) → `SendAsync(ct)` trả `BatchResult`.
-  - Item JSON được đọc xong trong `SendAsync`: `GetResult()` đồng bộ dùng được.
-  - Item ở vùng stream: `GetResultAsync()`; `BatchStreamHandle.OpenAsync()` trả stream gắn với kết nối.
+  - Item JSON tới trước download đầu tiên được đọc xong trong `SendAsync`: `GetResult()` đồng bộ dùng được, thứ tự nào
+    cũng được.
+  - Item tới sau một download: `GetResultAsync()`; `BatchStreamHandle.OpenAsync()` trả stream gắn với kết nối.
+  - Gọi `AsStream()` sau `As<T>()` (hoặc ngược lại) → `InvalidOperationException`; `OpenAsync` lần hai báo "already
+    opened".
   - Lỗi cấp batch ném ở `SendAsync`; lỗi từng item ném `ApiException` khi lấy kết quả.
   - Kết nối đứt giữa chừng một part: item đó và mọi item sau đều lỗi cùng một `ApiException`.
 
@@ -139,25 +190,27 @@ Content-Type: application/json; charset=utf-8
 Chi tiết dùng và ghi chú host (IIS, Cloudflare) ở [README của gói](../../src/TqkLibrary.Asp.ToolKit.Http.AspNetCore/README.md).
 
 
-- Chạy **tuần tự** theo thứ tự part nhận được; đọc part tiếp theo chỉ sau khi item trước xong.
+- Chạy **song song** (tối đa `MaxConcurrency`), xem "Thứ tự trong batch". Item đọc request batch qua một bản chụp lấy
+  trước khi chạy (đọc `HttpContext` lười tạo feature, không thread-safe).
 - `UseTqkBatch` đặt sau `UseTqkRequestId`, TRƯỚC exception wrapper/routing/auth; item chạy qua phần pipeline phía sau
-  (`next`) với `HttpContext` con dựng từ `FeatureCollection` mới (chỉ dùng chung feature kết nối/TLS/lifetime và
-  `IHttpBodyControlFeature`). Middleware đặt TRƯỚC `UseTqkBatch` (rate limit, CORS, log) chạy MỘT lần cho cả batch;
+  (`next`) với `HttpContext` con dựng từ `FeatureCollection` mới (chỉ dùng chung feature kết nối/TLS;
+  `IHttpBodyControlFeature` và `IHttpRequestLifetimeFeature` riêng từng item). Middleware đặt TRƯỚC `UseTqkBatch` (rate limit, CORS, log) chạy MỘT lần cho cả batch;
   routing/auth đã chạy trên request batch thì ghi cảnh báo một lần.
 - Mỗi item một DI scope riêng, một `HttpContext` con: header được phép kế thừa từ batch (whitelist cấu hình, mặc định
   `Authorization`, `Cookie`, `Accept-Language`, `Accept`, `User-Agent`; header của part thắng, trừ `Host` và header
   hop-by-hop `Connection`, `Transfer-Encoding`, `Expect`, `Upgrade`, `Keep-Alive`, `TE`, `Trailer`, `Proxy-*` bị bỏ).
   Xác thực **chạy lại từng item** từ header kế thừa (auth middleware đứng sau batch); `User` khởi đầu bằng `User` của
   batch. Danh tính: xem "Một batch một danh tính" ở tóm tắt.
-- Item chạy lần lượt: item chậm (hoặc download client đọc chậm) làm trễ các item sau; response batch đã bắt đầu thì
-  status ngoài luôn 200.
+- Response chỉ bắt đầu khi mọi item xong hoặc chờ ở cổng: item JSON chậm làm trễ cả response; download client đọc
+  chậm làm trễ download sau nó. Response batch đã bắt đầu thì status ngoài luôn 200.
 - Feature con giống Kestrel: `IHttpMaxRequestBodySizeFeature` riêng mỗi item (khởi đầu `MaxPartBodySize`, chỉ đọc khi
   đã đọc body) để `[RequestSizeLimit]` có tác dụng; đọc/ghi đồng bộ theo `AllowSynchronousIO`; status/header chỉ đọc
   sau khi bắt đầu ghi; hoàn tất item thì complete `PipeWriter`; head part response không có `Content-Length` (boundary
-  đóng khung body). Không hỗ trợ trailer/upgrade/WebSocket. `IHttpContextAccessor` trỏ vào item khi item chạy.
-- Body upload của part truyền cho item dưới dạng stream forward-only (không buffer); response của item ghi thẳng ra
-  output thành một part rồi flush (không buffer), status riêng trong part.
-- Lỗi xảy ra sau khi part response đã bắt đầu ghi: abort kết nối (client sẽ báo lỗi item đó và các item sau).
+  đóng khung body). Không hỗ trợ trailer/upgrade/WebSocket. `IHttpContextAccessor` trỏ vào item trong luồng async của
+  chính item, xoá khi item xong.
+- Body part ≤ `MaxBufferedRequestSize` được buffer; dài hơn là upload, truyền cho item dưới dạng stream forward-only.
+  Response JSON buffer, download stream thẳng sau khi được thả ở cổng.
+- Lỗi xảy ra sau khi part response đã lên dây: abort kết nối (client sẽ báo lỗi item đó và các item chưa đọc).
 - Giới hạn: `MaxItems` (mặc định 20). Vì đọc stream không buffer nên chỉ biết vượt khi item thừa tới, lúc các item
   trước đã chạy: **mỗi item vượt nhận 413 `BATCH_TOO_LARGE` cấp item** (lệch so với dự định "cấp batch").
   Body mỗi item `MaxPartBodySize` mặc định 30 MiB (bằng giới hạn request mặc định của Kestrel), tính cả upload,
@@ -171,7 +224,7 @@ Chi tiết dùng và ghi chú host (IIS, Cloudflare) ở [README của gói](../
   `BATCH_PATH_NOT_ALLOWED`. Target không phải path thường (`http://...`, `//...`, `\`, segment `.`/`..`, `%2E`/`%2F`/
   `%5C`) → item 400 `VALIDATION_FAILED`.
 - Exception chưa ghi gì → item 500 `INTERNAL_ERROR` (exception wrapper chạy trong `next` thường đã xử lý trước).
-- `X-Batch-Continue-On-Error: false` → sau item lỗi đầu tiên, các item còn lại trả 424 `BATCH_ITEM_SKIPPED`.
+- `X-Batch-Continue-On-Error: false` → sau item lỗi đầu tiên, các item chưa chạy trả 424 `BATCH_ITEM_SKIPPED`.
 - RequestId con: `<batchId>:<itemId>` (đặt cho `GetRequestId()`, `TraceIdentifier` và header `X-Request-Id` của part).
 - **Không atomic**: item đã chạy không rollback khi item sau lỗi.
 
@@ -179,19 +232,23 @@ Chi tiết dùng và ghi chú host (IIS, Cloudflare) ở [README của gói](../
 
 Chi tiết dùng ở [README của gói Http](../../src/TqkLibrary.Asp.ToolKit.Http/README.md).
 
-- Cách bật (agent chọn theo brief 2026-12-19, chờ user xác nhận): người dùng tự khai báo
+- Cách bật (user chốt 2026-12-19): người dùng tự khai báo
   `[GenerateApiClient(typeof(IXxx))] public partial class XxxClient : BaseApi` (hoặc lớp con của `BaseApi`, vd `ApiBase`
   của `Integration`) kèm constructor của mình. Lý do: constructor/`HttpClient`/lớp cha do app quyết định, generator
   không phải đoán. Attribute nằm ở gói `Http` (namespace `Http.Attributes`) vì generator đi cùng gói đó; `Contracts`
   giữ nguyên không biết gì về client.
 - Lớp phải `partial`, top-level, không generic, kế thừa `BaseApi`. Nhiều attribute trên một lớp = cài nhiều contract;
   interface cha của contract cũng được cài (mỗi interface dùng `[ApiRoute]` của chính nó).
-- Sinh ra: method public cho mỗi method contract (method lớp đã tự viết cùng tên + kiểu tham số thì bỏ qua), property
-  `Requests` kiểu `XxxClientRequests`; mỗi factory tên = tên method bỏ hậu tố `Async`, tham số = tham số contract trừ
-  `CancellationToken`, trả `ApiRequest<T>` / `ApiVoidRequest` / `ApiStreamRequest` (gói `Http`, namespace `Requests`).
-  `ExecuteAsync(ct)` gửi riêng; `batch.Add(request)` (extension `Requests.Helpers.ApiRequestBatchExtensions`) trả
-  `BatchResultHandle<T>` / `BatchVoidResultHandle` / `BatchStreamHandle`. Method stream cũng có factory (item stream tự
-  dời xuống cuối batch).
+- API công khai chỉ có hai dạng (user chốt 2026-12-19): `await client.XxxAsync(...)` (gọi một lần) và batch có kiểu
+  `var batch = client.Batch(); var g = batch.Xxx(...);`. Không còn `client.Requests` công khai; cần thêm header thì tự
+  dựng bằng `BaseApi.CreateRequest()`.
+- Sinh ra: method public cho mỗi method contract (method lớp đã tự viết cùng tên + kiểu tham số, hoặc cài tường minh
+  `IXxx.Method`, thì bỏ qua); lớp `XxxBatch : BatchBuilder` với một method cho mỗi method contract, tên = tên method bỏ
+  hậu tố `Async` (user chốt 2026-12-19: chúng chỉ dựng request, `SendAsync` mới gửi), tham số = tham số contract trừ
+  `CancellationToken`, thêm item và trả ngay `BatchResultHandle<T>` / `BatchVoidResultHandle` / `BatchStreamHandle`;
+  `Add(...)` chung vẫn dùng được. Lớp client có `public new XxxBatch Batch()` / `Batch(string)` che `BaseApi.Batch()`.
+  Factory request là static trong lớp ẩn `__Xxx_Requests` (internal, `EditorBrowsable(Never)`), dùng chung cho method
+  client và batch; biến cục bộ có tiền tố `__tqk_` để không đụng tên tham số.
 - Gửi đi: route escape từng giá trị (`{*path}` giữ `/`, `{id?}`/`{id=5}` null thì bỏ đoạn), query bằng `UrlBuilder`
   (collection lặp key, null bỏ qua), header bằng `WithHeader` (collection nối `,`), body JSON (`WithJsonBody`, null thì
   không gửi body) hoặc `Stream` (`StreamContent` `application/octet-stream`, không dispose stream của người gọi).
@@ -200,7 +257,13 @@ Chi tiết dùng ở [README của gói Http](../../src/TqkLibrary.Asp.ToolKit.H
   `ApiBindingRules`, `ApiRouteTemplate`; lỗi luật là diagnostic `TQKHTTP001`-`009` thay cho `ApiContractException`.
   Giới hạn riêng của client sinh ra: `TQKHTTP010` (chỉ `Task<Stream>`, không nhận lớp con), `TQKHTTP011` (tham số
   query/header/route kiểu phức tạp: server bind được nhưng client không biết trải thuộc tính), `TQKHTTP012` (ref/out),
-  `TQKHTTP013`-`015` (lớp client), `TQKHTTP016` (attribute HTTP method tự định nghĩa).
+  `TQKHTTP013`-`015` (lớp client), `TQKHTTP016` (attribute HTTP method tự định nghĩa), `TQKHTTP017` (hai method cùng
+  tên batch và cùng kiểu tham số), `TQKHTTP018` (cùng method ở hai contract nhưng khác route); cảnh báo `TQKHTTP019`
+  (lớp đã có member `Batch`: không sinh `Batch()`), `TQKHTTP020` (tên method batch trùng member của `BatchBuilder`, vd
+  `CountAsync`: không sinh method batch).
+- `[GenerateApiClient]` trên nhiều khai báo partial của cùng lớp: sinh một lần (khai báo đầu tiên theo thứ tự cú pháp
+  gom hết). Giá trị mặc định `double.NaN`/`Infinity` và `decimal` (hậu tố `m`) sinh đúng cú pháp.
+- Giá trị route `.`/`..` (cả segment của catch-all) → `ArgumentException` (làm đổi path).
 
 ## Luật contract và giới hạn
 

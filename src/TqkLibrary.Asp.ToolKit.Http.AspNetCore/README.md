@@ -50,17 +50,39 @@ app.UseAuthorization();
 app.MapControllers();
 ```
 
-Each item runs through everything added **after** `UseTqkBatch`, in received order, one at a time:
+Items are **independent**: the batch gives no order or dependency between them. The middleware runs them
+**concurrently** (up to `MaxConcurrency`, default 8) through everything added **after** `UseTqkBatch`; running them
+one by one in some order is not a contract. Dependent operations (upload, then attach metadata) must be separate
+requests. Each item gets:
 
 - own `HttpContext`: method, path, query and headers from the part; inherited batch headers
   (`TqkBatchOptions.InheritedHeaders`, default `Authorization`, `Cookie`, `Accept-Language`, `Accept`, `User-Agent`;
-  a part header of the same name wins, except `Host` and hop-by-hop headers, which a part cannot set); body = the part
-  stream, forward-only, never buffered;
-- own DI scope (disposed after the item), own `Items`, request id `<batchId>:<itemId>` (`GetRequestId()`,
-  `TraceIdentifier`, `X-Request-Id` of the part); connection, TLS and `RequestAborted` are shared;
-- authentication runs again per item from the inherited headers; `User` starts as the batch user;
-- the response is written to the batch output as the item writes it (part head on the first write, then the body,
-  flushed); the unread rest of an upload is skipped before the next part.
+  a part header of the same name wins, except `Host` and hop-by-hop headers, which a part cannot set);
+- own DI scope (disposed after the item), own `Items`, own `IHttpBodyControlFeature` (starts with the batch value),
+  own `IHttpRequestLifetimeFeature` (`RequestAborted` fires when the batch is aborted), request id
+  `<batchId>:<itemId>` (`GetRequestId()`, `TraceIdentifier`, `X-Request-Id` of the part); connection and TLS
+  features are shared;
+- authentication runs again per item from the inherited headers; `User` starts as the batch user.
+
+Request bodies: a part body up to `MaxBufferedRequestSize` (default 64 KiB) is buffered and its item starts right
+away while the next parts are read. A longer body is an **upload**: the item reads it from the connection and the
+next part is read only after it was consumed, so uploads run one after another on the wire (the client sends them
+last).
+
+Responses: a JSON response (`application/json`, `application/problem+json`, `+json`) or one without a body is
+buffered (up to `MaxBufferedResponseSize`, default 1 MiB). Any other response (a download), or a JSON body growing
+past the limit, **waits at a gate** on its first body write: nothing of it is buffered. Once every item finished or
+is held, the batch writes the buffered parts in wire order, then releases the held items one at a time, in wire
+order, each streaming its part directly. So the response order is JSON and error parts first, then downloads.
+Example: request parts 2 (JSON), 3 (download), 4 (JSON), 1 (upload) → response 2, 4, 1, 3.
+
+- `MaxPendingStreams` (default 4): when that many items are held, the batch flushes what is ready and streams the
+  held items before starting more items; later parts then come after those downloads.
+- `PendingStreamTimeout` (default 30 s, `Timeout.InfiniteTimeSpan` = none): a held item not released in time fails
+  with a 504 `INTERNAL_ERROR` part (nothing of it was written yet).
+- A held item keeps its DI scope, and whatever it holds (locks, transactions, open files), until it is released and
+  done: do not hold locks across the first body write of a download, or another item of the same batch waiting for
+  that lock delays the whole batch until the timeout.
 
 Call `UseRouting`/`UseAuthentication`/`UseAuthorization` explicitly after `UseTqkBatch`: when omitted,
 `WebApplication` adds them at the start of the pipeline, before the batch, and items would not be routed.
@@ -82,21 +104,26 @@ request"). The client never copies these headers into parts and throws at `Add` 
 
 All configurable through `TqkBatchOptions`: `InheritedHeaders` = `Authorization`, `Cookie` (always) +
 `Accept-Language`, `Accept`, `User-Agent`; `MaxPartBodySize` = 30 MiB; `MaxItems` = 20; `AllowedPathPrefixes` =
-`api/` (matched on a segment boundary: `api` allows `api` and `api/...`, not `apix`).
+`api/` (matched on a segment boundary: `api` allows `api` and `api/...`, not `apix`); `MaxConcurrency` = 8;
+`MaxPendingStreams` = 4; `PendingStreamTimeout` = 30 s; `MaxBufferedRequestSize` = 64 KiB;
+`MaxBufferedResponseSize` = 1 MiB.
 
 ### Caveats
 
-- Items run one after another: a slow item, or a slow download the client reads slowly, delays every later item.
+- The response starts only when every item finished or is held: a slow JSON item delays the whole response, and a
+  download the client reads slowly delays the downloads after it.
+- Items share the connection level features (`IConnectionItemsFeature` included): code touching them from several
+  items must be thread-safe.
 - Once the batch response has started (first item head written), the outer status is always 200; failures are per
   item, or the connection is aborted.
 - Each item has its own `IHttpMaxRequestBodySizeFeature` starting at `MaxPartBodySize`, so `[RequestSizeLimit]` and
   `[DisableRequestSizeLimit]` work per item; the whole batch is still bound by the server request limit.
-- Synchronous body reads and writes follow the batch request's `AllowSynchronousIO` (shared with the items).
+- Synchronous body reads and writes follow the item's `AllowSynchronousIO` (starts with the batch request's value).
 - Item status and headers are read-only once the item started writing, as in Kestrel. Part heads carry no
   `Content-Length`: the boundary frames the body.
 - No response trailers, connection upgrades or WebSockets inside a batch.
-- `IHttpContextAccessor.HttpContext` points at the item while it runs and back at the batch afterwards; background
-  work an item leaves running sees the batch context.
+- `IHttpContextAccessor.HttpContext` points at the item inside the item's own async flow (items run concurrently, each
+  sees its own); it is cleared when the item ends, so background work an item leaves running sees null.
 - Parser limits: part headers 100 lines / 16 KiB, `application/http` heads 100 headers / 64 KiB.
 
 Errors:
@@ -110,9 +137,10 @@ Errors:
 | item target not a plain path (`http://...`, `//...`, `\`, `.`/`..` segments, encoded `.`, `/` or `\`) | 400 `VALIDATION_FAILED` |
 | part with its own `Authorization` or `Cookie` | 400 `VALIDATION_FAILED` |
 | item path not under `AllowedPathPrefixes` (default `api/`, empty = all) | 403 `BATCH_PATH_NOT_ALLOWED` |
-| `X-Batch-Continue-On-Error: false` (or `ContinueOnError = false`) after an item with status >= 400 | the rest 424 `BATCH_ITEM_SKIPPED` |
-| unhandled exception before the item wrote anything | 500 `INTERNAL_ERROR` envelope for that item |
-| failure after the item started writing | connection aborted (the client fails that item and every later one) |
+| `X-Batch-Continue-On-Error: false` (or `ContinueOnError = false`) after an item with status >= 400 | items not started yet 424 `BATCH_ITEM_SKIPPED`; items already running finish normally |
+| unhandled exception (or `HttpContext.Abort()`) before any byte of the item reached the batch response | 500 `INTERNAL_ERROR` envelope for that item |
+| held download not released within `PendingStreamTimeout` | 504 `INTERNAL_ERROR` for that item |
+| failure after the item's part reached the wire (a released download) | connection aborted (the client fails that item and every unread one) |
 
 Items are not atomic: an item that ran is not rolled back when a later one fails.
 

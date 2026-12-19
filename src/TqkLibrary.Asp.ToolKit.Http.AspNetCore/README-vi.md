@@ -49,16 +49,33 @@ app.UseAuthorization();
 app.MapControllers();
 ```
 
-Mỗi item chạy qua mọi thứ đăng ký **sau** `UseTqkBatch`, tuần tự theo thứ tự nhận:
+Các item **độc lập**: batch không hứa thứ tự hay phụ thuộc giữa chúng. Middleware chạy chúng **song song** (tối đa
+`MaxConcurrency`, mặc định 8) qua mọi thứ đăng ký **sau** `UseTqkBatch`; việc chạy theo thứ tự nào đó không phải hợp
+đồng. Việc phụ thuộc nhau (upload rồi gắn metadata) phải gửi request riêng. Mỗi item có:
 
 - `HttpContext` riêng: method, path, query, header lấy từ part; header kế thừa từ batch
   (`TqkBatchOptions.InheritedHeaders`, mặc định `Authorization`, `Cookie`, `Accept-Language`, `Accept`, `User-Agent`;
-  header cùng tên trong part thắng); body là stream của part, đọc một chiều, không buffer;
-- DI scope riêng (dispose sau item), `Items` riêng, request id `<batchId>:<itemId>`; dùng chung kết nối, TLS,
-  `RequestAborted`;
-- xác thực chạy lại cho từng item từ header kế thừa; `User` khởi đầu bằng user của batch;
-- response của item ghi thẳng ra output batch (head part ở lần ghi đầu, rồi body, có flush); phần upload chưa đọc
-  được bỏ qua trước khi sang part sau.
+  header cùng tên trong part thắng);
+- DI scope riêng (dispose sau item), `Items` riêng, `IHttpBodyControlFeature` riêng, `IHttpRequestLifetimeFeature`
+  riêng, request id `<batchId>:<itemId>`; dùng chung feature kết nối và TLS;
+- xác thực chạy lại cho từng item từ header kế thừa; `User` khởi đầu bằng user của batch.
+
+Body request: part có body tới `MaxBufferedRequestSize` (mặc định 64 KiB) được buffer, item chạy ngay trong lúc đọc
+part sau. Body dài hơn là **upload**: item đọc thẳng từ kết nối, part sau chỉ được đọc khi upload đã đọc hết, nên các
+upload chạy lần lượt trên dây (client gửi chúng cuối cùng).
+
+Response: response JSON (`application/json`, `application/problem+json`, `+json`) hoặc không có body thì được buffer
+(tới `MaxBufferedResponseSize`, mặc định 1 MiB). Response khác (download), hoặc body JSON vượt giới hạn, **chờ ở cổng**
+tại lần ghi body đầu tiên, không buffer gì. Khi mọi item đã xong hoặc đang chờ ở cổng, batch ghi các part đã buffer
+theo thứ tự trên dây, rồi thả từng item đang chờ một (theo thứ tự trên dây), mỗi item stream thẳng part của nó. Nên
+response có part JSON/lỗi trước, download sau. Ví dụ request 2 (JSON), 3 (download), 4 (JSON), 1 (upload) → response 2,
+4, 1, 3.
+
+- `MaxPendingStreams` (mặc định 4): đủ số item chờ ở cổng thì batch ghi phần đã xong và stream các item đang chờ trước
+  khi chạy thêm item; part sau đó đứng sau các download này.
+- `PendingStreamTimeout` (mặc định 30 s): item chờ quá hạn nhận part 504 `INTERNAL_ERROR`.
+- Item chờ ở cổng giữ DI scope và mọi thứ nó đang giữ (lock, transaction, file) tới khi được thả và chạy xong: đừng
+  giữ lock qua lần ghi body đầu của download.
 
 Gọi `UseRouting`/`UseAuthentication`/`UseAuthorization` tường minh sau `UseTqkBatch`: không gọi thì `WebApplication`
 tự thêm chúng ở đầu pipeline, trước batch, và item sẽ không được route.
@@ -74,22 +91,29 @@ nhận 400 `VALIDATION_FAILED`. Client không chép hai header này vào part v�
 
 Mặc định (đổi được qua `TqkBatchOptions`): `InheritedHeaders` = `Authorization`, `Cookie` (luôn có) +
 `Accept-Language`, `Accept`, `User-Agent`; `MaxPartBodySize` = 30 MiB; `MaxItems` = 20; `AllowedPathPrefixes` =
-`api/` (so theo ranh giới segment: `api` cho `api` và `api/...`, không cho `apix`).
+`api/` (so theo ranh giới segment: `api` cho `api` và `api/...`, không cho `apix`); `MaxConcurrency` = 8;
+`MaxPendingStreams` = 4; `PendingStreamTimeout` = 30 s; `MaxBufferedRequestSize` = 64 KiB;
+`MaxBufferedResponseSize` = 1 MiB.
 
 Lưu ý:
 
-- Item chạy lần lượt: item chậm, hoặc download mà client đọc chậm, làm trễ mọi item sau.
+- Response chỉ bắt đầu khi mọi item đã xong hoặc chờ ở cổng: item JSON chậm làm trễ cả response; download client đọc
+  chậm làm trễ các download sau nó.
+- Item dùng chung feature mức kết nối (kể cả `IConnectionItemsFeature`): code đụng tới chúng từ nhiều item phải thread-safe.
+- `ContinueOnError = false`: sau item lỗi đầu tiên, item chưa chạy nhận 424 `BATCH_ITEM_SKIPPED`, item đang chạy vẫn chạy xong.
 - Response batch đã bắt đầu (đã ghi head item đầu) thì status ngoài luôn là 200; lỗi tính theo item, hoặc abort kết nối.
 - Mỗi item có `IHttpMaxRequestBodySizeFeature` riêng, khởi đầu bằng `MaxPartBodySize`, nên `[RequestSizeLimit]` có tác
   dụng theo item; cả batch vẫn chịu giới hạn request của server.
-- Đọc/ghi body đồng bộ theo `AllowSynchronousIO` của request batch (dùng chung với item).
+- Đọc/ghi body đồng bộ theo `AllowSynchronousIO` của item (khởi đầu bằng giá trị của request batch).
 - Status và header của item chỉ đọc sau khi item bắt đầu ghi, như Kestrel. Head part không có `Content-Length`.
 - Không có trailer, upgrade kết nối hay WebSocket trong batch.
-- `IHttpContextAccessor.HttpContext` trỏ vào item khi item chạy rồi trả về batch; việc nền item bỏ lại sẽ thấy context batch.
+- `IHttpContextAccessor.HttpContext` trỏ vào item trong luồng async của chính item (mỗi item thấy context của nó);
+  item xong thì xoá, việc nền item bỏ lại sẽ thấy null.
 - Giới hạn parser: header part 100 dòng / 16 KiB, head `application/http` 100 header / 64 KiB.
 
 Lỗi: xem bảng trong [README.md](README.md#batch-endpoint) (mã `BATCH_TOO_LARGE`, `BATCH_NESTED_NOT_ALLOWED`,
-`BATCH_PATH_NOT_ALLOWED`, `BATCH_ITEM_SKIPPED`; lỗi sau khi item đã ghi thì abort kết nối). Item không atomic.
+`BATCH_PATH_NOT_ALLOWED`, `BATCH_ITEM_SKIPPED`; lỗi trước khi part lên dây thành part lỗi 500, chờ cổng quá hạn
+thành 504, lỗi sau khi part đã lên dây thì abort kết nối). Item không atomic.
 
 ### Ghi chú host
 

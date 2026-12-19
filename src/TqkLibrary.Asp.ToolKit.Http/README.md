@@ -49,14 +49,31 @@ deleted.GetResult();
 await using Stream stream = await file.OpenAsync(ct);   // bound to the connection
 ```
 
-- One request, one `application/http` part per item (`Content-ID: <id>`); the server runs them in wire order, not atomically.
+- One request, one `application/http` part per item (`Content-ID: <id>`). Items are **independent**: the batch gives
+  no order or dependency between them (the server runs them concurrently) and nothing is atomic. Operations that
+  depend on each other (upload a file, then attach metadata to it) must be separate calls.
 - One identity per batch: items never carry `Authorization`/`Cookie` (the batch request does); `Add` throws when a
-  request has one that differs from the batch's own. Use separate batches for different users.
-- Stream items (a non-JSON request body, or `AsStream()`) are moved to the END of the batch, after every JSON item,
-  keeping their relative order, so they run after JSON items added later.
-- JSON items are read by `SendAsync`; stream items are read forward-only: read a stream to end or dispose it
-  before reading a later item (otherwise `InvalidOperationException`), and use `GetResultAsync` for items after it.
-- If the connection breaks inside a part, that item and every later one fail.
+  request has one that differs from the batch's own, and `SendAsync` checks again (the token may have changed after
+  `Add`). Headers added later by `OnBeforeRequestAsync` or a `CookieContainer` are not visible to that check; the
+  server rejects such parts anyway. Use separate batches for different users.
+- Upload items (a streamed request body) are sent at the END of the request, in Add order; every other item keeps
+  its Add order. The server answers in its own order (JSON and error parts first, then downloads), and parts are
+  matched to handles by `Content-ID`. Example: Add 1 upload, 2 JSON, 3 download, 4 JSON → request 2, 3, 4, 1 →
+  response 2, 4, 1, 3.
+- `SendAsync` reads the JSON parts that arrive before the first download, so their `GetResult()` works right away,
+  in any order. Downloads are forward-only among themselves: read the current one to end, dispose it, or `Skip()` it
+  before opening the next (otherwise `InvalidOperationException`); `GetResultAsync` reads up to a JSON part that comes
+  after a download once the download was passed. JSON parts are buffered (`MaxBufferedPartSize`, default 32 MiB);
+  download parts never are.
+- Disposing a download before its end drains the rest only when later items are still unread, at most
+  `MaxDrainBytes` (default 1 MiB); past that the rest of the batch is dropped and every unread item fails. `Skip()`
+  always drains the whole part.
+- Cancelling `GetResultAsync`/`OpenAsync` while it waits between parts (or inside a part head) leaves the batch
+  readable; cancelling while a JSON body is being read fails every unread item (the connection state is unknown).
+  On HTTP/1.1, `HttpClient` may also close the connection on cancellation, which then fails the rest.
+- `BatchResult` is not thread-safe: two reads at once throw `InvalidOperationException`.
+- `OnBeforeRequestAsync`/`OnAfterRequestAsync` run once for the batch request, not per item.
+- If the connection breaks inside a part, that item and every unread one fail.
 - `BatchResult` owns the response: dispose it. `RequestBuilder.ToBatchPart(id)` exports a request without sending it;
   `Batch.Wire` (`ApplicationHttpContent`, `MultipartMixedWriter`, `MultipartMixedReader`, `ApplicationHttpReader`) is
   the streaming wire format shared with the server.
@@ -84,25 +101,33 @@ public partial class ProductClient : BaseApi        // any BaseApi subclass, e.g
 
 ProductDto p = await client.GetAsync(1, ct);        // generated IProductApi implementation
 
-BatchBuilder batch = client.Batch();                // generated request factories: same name without "Async"
-BatchResultHandle<ProductDto> get = batch.Add(client.Requests.Get(1));
-BatchVoidResultHandle delete = batch.Add(client.Requests.Delete(2));
-BatchStreamHandle file = batch.Add(client.Requests.Download(3));   // moved to the end of the batch
+ProductClientBatch batch = client.Batch();          // generated typed batch: same names without "Async"
+BatchResultHandle<ProductDto> get = batch.Get(1);
+BatchVoidResultHandle delete = batch.Delete(2);
+BatchStreamHandle file = batch.Download(3);
 await using BatchResult result = await batch.SendAsync(ct);
+ProductDto first = get.GetResult();
 ```
 
 - Binding follows the contract rules: route values (escaped; `{*path}` keeps `/`; `{id?}` may be null), query
   (collections repeat the key, null skipped), `[ApiFromHeader]`, one JSON body or a `Stream` body (the caller keeps
   owning the stream). `CancellationToken` is passed to the call.
-- `client.Requests.Xxx(...)` returns `ApiRequest<T>` / `ApiVoidRequest` / `ApiStreamRequest` (namespace `Requests`):
-  `ExecuteAsync(ct)` sends it alone, `batch.Add(request)` (`Requests.Helpers.ApiRequestBatchExtensions`) returns the
-  typed handle, `request.Builder` adds headers before sending.
-- A method the class already declares with the same signature is not generated (its factory still is). Several
-  `[GenerateApiClient]` on one class implement several contracts; inherited interfaces are implemented too.
+- The public API is the contract methods (`client.XxxAsync(...)`, one call) and the typed batch
+  (`client.Batch()` returns `XxxBatch : BatchBuilder`; each method adds the item and returns its handle; `Add(...)`
+  stays available for requests built by hand). The request factories behind both are hidden (internal). To add
+  headers to one call, build it with `CreateRequest()`.
+- A method the class already declares with the same signature, or implements explicitly, is not generated (the typed
+  batch still has it). Several `[GenerateApiClient]` on one class (also on different partial declarations) implement
+  several contracts; inherited interfaces are implemented too.
 - Contract mistakes are compile errors `TQKHTTP001`-`TQKHTTP009` (same rules as `ApiContractReader`); limits of the
   generated client: `TQKHTTP010` (`Task<Stream>` only, not a subtype), `TQKHTTP011` (complex query/header/route
   parameter), `TQKHTTP012` (ref/out), `TQKHTTP013`-`015` (class must be partial, derive from `BaseApi`, top-level,
-  non-generic), `TQKHTTP016` (custom HTTP method attribute).
+  non-generic), `TQKHTTP016` (custom HTTP method attribute), `TQKHTTP017` (two operations map to the same batch
+  method: same name without `Async`, same parameter types without `CancellationToken`), `TQKHTTP018` (the same method
+  in two contracts with a different route). Warnings: `TQKHTTP019` (the class has its own `Batch` member: no typed
+  `Batch()` accessor, create `XxxBatch` directly), `TQKHTTP020` (an operation named like a `BatchBuilder` member such
+  as `CountAsync`: no batch method for it).
+- Route values `.` and `..` (also as a catch-all segment) throw `ArgumentException`: they would change the path.
 - `Task<T>` with `data` missing throws `ApiException` for reference types (value types get `default`).
 
 ## Links

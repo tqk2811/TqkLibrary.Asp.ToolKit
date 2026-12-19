@@ -95,7 +95,7 @@ Việc còn treo và đề xuất của thư viện. Mỗi mục: vấn đề, v
 
 ### [Thấp] Batch item phụ thuộc item trước (dependsOn)
 
-- Vấn đề: item batch không tham chiếu được kết quả item trước (vd tạo đơn rồi thêm dòng với id vừa tạo); server chạy tuần tự nhưng không truyền dữ liệu.
+- Vấn đề: item batch không tham chiếu được kết quả item trước (vd tạo đơn rồi thêm dòng với id vừa tạo). Hiện item độc lập, server chạy song song (user chốt 2026-12-19), nên muốn có thì phải thêm cú pháp phụ thuộc và cho item phụ thuộc chờ item gốc.
 - Vị trí: `Docs/designs/ContractHttpDesign-vi.md` (mục "Hành vi server").
 - Vì sao: giảm round-trip cho luồng nhiều bước; cần cú pháp tham chiếu và luật bỏ qua khi item gốc lỗi.
 - Ngày ghi: 2026-12-19
