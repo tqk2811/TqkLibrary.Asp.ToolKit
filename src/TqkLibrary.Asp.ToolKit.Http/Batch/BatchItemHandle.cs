@@ -21,6 +21,7 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch
         Exception? _failure;
         Stream? _stream;
         bool _streamOpened;
+        string? _mode;
 
         internal BatchItemHandle(BatchBuilder builder, BatchRequestPart part, JsonSerializerOptions jsonOptions)
         {
@@ -41,8 +42,16 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch
         /// <summary>Response status and headers (body buffered for JSON items, null for an open stream item); null when missing.</summary>
         public BatchResponsePart? Response { get; private set; }
 
-        /// <summary>True when the item is a stream item (moved to the end of the batch).</summary>
+        /// <summary>True when the item is a stream item: an upload (moved to the end of the request) or a download.</summary>
         public bool IsStreamItem => Part.IsStreamBody || IsStreamDownload;
+
+        /// <summary>True when the request body is a stream (upload): such items are sent last, in Add order.</summary>
+        public bool IsUpload => Part.IsStreamBody;
+
+        /// <summary>The item's own <c>Authorization</c>/<c>Cookie</c> headers at Add, checked again against the batch identity when sending.</summary>
+        internal string? ItemAuthorization { get; init; }
+
+        internal string? ItemCookie { get; init; }
 
         internal bool IsStreamDownload { get; private set; }
 
@@ -52,9 +61,11 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch
 
         /// <summary>Reads <c>data</c> of the item's <see cref="ApiResponse{T}"/>.</summary>
         /// <exception cref="NotSupportedException"><typeparamref name="T"/> is a stream: use <see cref="AsStream"/>.</exception>
+        /// <exception cref="InvalidOperationException">The item is already read another way (<see cref="AsStream"/>).</exception>
         public BatchResultHandle<T> As<T>()
         {
             EnsureJsonResult(typeof(T));
+            SetMode("json");
             return new BatchResultHandle<T>(this, () =>
             {
                 ApiResponse<T> response = ReadResponse<T>(allowEmpty: false);
@@ -72,23 +83,42 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch
 
         /// <summary>Reads the whole <see cref="ApiResponse{T}"/> of the item (meta, request id).</summary>
         /// <exception cref="NotSupportedException"><typeparamref name="T"/> is a stream: use <see cref="AsStream"/>.</exception>
+        /// <exception cref="InvalidOperationException">The item is already read another way (<see cref="AsStream"/>).</exception>
         public BatchResultHandle<ApiResponse<T>> AsResponse<T>()
         {
             EnsureJsonResult(typeof(T));
+            SetMode("json");
             return new BatchResultHandle<ApiResponse<T>>(this, () => ReadResponse<T>(allowEmpty: false));
         }
 
         /// <summary>Only checks the item succeeded (an empty 2xx body is fine).</summary>
-        public BatchVoidResultHandle AsVoid() => new(this, () => ReadResponse<JsonElement>(allowEmpty: true));
+        /// <exception cref="InvalidOperationException">The item is already read another way (<see cref="AsStream"/>).</exception>
+        public BatchVoidResultHandle AsVoid()
+        {
+            SetMode("json");
+            return new(this, () => ReadResponse<JsonElement>(allowEmpty: true));
+        }
+
+        // JSON readers (As, AsResponse, AsVoid) can be mixed; a stream item cannot also be read as JSON, or back.
+        void SetMode(string mode)
+        {
+            if (_mode is not null && _mode != mode)
+                throw new InvalidOperationException(mode == "stream"
+                    ? $"Batch item '{Id}' is already read as JSON (As/AsResponse/AsVoid): it cannot also be a stream item."
+                    : $"Batch item '{Id}' is a stream item (AsStream): it cannot also be read as JSON.");
+            _mode = mode;
+        }
 
         /// <summary>
-        /// Reads the item's response body as a stream (download). Marks the item as a stream item, so it moves to the
-        /// end of the batch; must be called before <see cref="BatchBuilder.SendAsync"/>.
+        /// Reads the item's response body as a stream (download); must be called before
+        /// <see cref="BatchBuilder.SendAsync"/>. The item keeps its place in the request; the server sends download
+        /// parts after the JSON parts.
         /// </summary>
-        /// <exception cref="InvalidOperationException">The batch was already sent.</exception>
+        /// <exception cref="InvalidOperationException">The batch was already sent, or the item is already read as JSON.</exception>
         public BatchStreamHandle AsStream()
         {
             if (_builder.IsSent) throw new InvalidOperationException($"AsStream() of batch item '{Id}' must be called before the batch is sent.");
+            SetMode("stream");
             IsStreamDownload = true;
             return new BatchStreamHandle(this);
         }
@@ -105,7 +135,7 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch
             if (IsCompleted) return;
             if (Result is null) throw new InvalidOperationException("The batch has not been sent yet.");
             throw new InvalidOperationException(
-                $"Batch item '{Id}' is not read yet (it is in the stream part of the batch): use GetResultAsync.");
+                $"Batch item '{Id}' has not arrived yet (it comes after a stream item on the wire): use GetResultAsync.");
         }
 
         internal void Complete(BatchResponsePart? response, string? batchRequestId)
@@ -160,6 +190,7 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch
 
         internal Stream TakeStream()
         {
+            if (_streamOpened) throw new InvalidOperationException($"The stream of batch item '{Id}' was already opened.");
             ThrowIfSkipped();
             ThrowIfFailedOrMissing();
             if (Response!.StatusCode < 200 || Response.StatusCode > 299 || _stream is null)
@@ -170,7 +201,7 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch
             Stream stream = _stream;
             _stream = null;
             _streamOpened = true;
-            return stream ?? throw new InvalidOperationException($"The stream of batch item '{Id}' was already opened.");
+            return stream;
         }
 
         static void EnsureJsonResult(Type type)

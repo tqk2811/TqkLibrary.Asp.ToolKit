@@ -29,6 +29,8 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch.Wire
         // No delimiter starts in [_start, _scanPos): searches resume there, so reading a body in small pieces scans
         // every byte about once instead of rescanning the whole buffered window on each read.
         int _scanPos;
+        // Read position inside a part head (see ReadLineAsync).
+        int _cursor;
         bool _eof;
         bool _started;
         bool _finished;
@@ -70,6 +72,9 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch.Wire
                 _finished = true;
                 return null;
             }
+            // The head is parsed from a cursor and committed at the end: a cancelled call leaves the reader where it
+            // was, so ReadNextSectionAsync can simply be called again (skipping a body is resumable too).
+            _cursor = _start;
             string padding = await ReadLineAsync(cancellationToken).ConfigureAwait(false);
             if (padding.AsSpan().Trim(" \t").Length != 0) throw new FormatException("multipart/mixed delimiter line has extra characters.");
 
@@ -86,6 +91,7 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch.Wire
                 if (colon <= 0) throw new FormatException($"Invalid part header line '{line}'.");
                 headers.Add(new(line.Substring(0, colon).Trim(), line.Substring(colon + 1).Trim()));
             }
+            _start = _cursor;
             _sectionOpen = true;
             _current = new SectionStream(this);
             return new MultipartMixedSection(headers, _current);
@@ -207,18 +213,19 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch.Wire
             return count;
         }
 
+        // Reads a head line at _cursor; _start does not move, so the head bytes stay in the buffer until committed.
         async Task<string> ReadLineAsync(CancellationToken cancellationToken)
         {
             while (true)
             {
-                int index = _buffer.AsSpan(_start, _end - _start).IndexOf("\r\n"u8);
+                int index = _buffer.AsSpan(_cursor, _end - _cursor).IndexOf("\r\n"u8);
                 if (index >= 0)
                 {
-                    string line = Encoding.UTF8.GetString(_buffer, _start, index);
-                    _start += index + 2;
+                    string line = Encoding.UTF8.GetString(_buffer, _cursor, index);
+                    _cursor += index + 2;
                     return line;
                 }
-                if (_end - _start >= MaxLineLength) throw new FormatException("multipart/mixed header line is too long.");
+                if (_end - _cursor >= MaxLineLength) throw new FormatException("multipart/mixed header line is too long.");
                 if (_eof) throw new FormatException("multipart/mixed body ends inside a header block.");
                 await FillAsync(cancellationToken).ConfigureAwait(false);
             }
@@ -253,6 +260,7 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch.Wire
                 Buffer.BlockCopy(_buffer, _start, _buffer, 0, _end - _start);
                 _end -= _start;
                 _scanPos = Math.Max(0, _scanPos - _start);
+                _cursor = Math.Max(0, _cursor - _start);
                 _start = 0;
             }
             if (_end == _buffer.Length) throw new FormatException("multipart/mixed reader buffer is full.");

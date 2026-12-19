@@ -60,9 +60,11 @@ namespace TqkLibrary.Asp.ToolKit.Http.Tests
         }
 
         [Fact]
-        public async Task StreamItems_MovedToEnd_ReadInOrder()
+        public async Task UploadsMovedToEnd_PartsMatchedByContentId()
         {
+            // Add: 1 download, 2 upload, 3 download, 4 JSON. Request: 1, 3, 4, 2. Response (like the server): 4, 2, 1, 3.
             (TestApi api, BatchServerHandler server) = Create();
+            server.JsonFirst = true;
             BatchBuilder batch = api.Batch();
             BatchStreamHandle file = batch.Add(api.CreateRequest().WithUrlGet("api/file")).AsStream();
             BatchResultHandle<int> upload = batch.Add(api.CreateRequest()
@@ -71,25 +73,37 @@ namespace TqkLibrary.Asp.ToolKit.Http.Tests
             BatchResultHandle<ProductDto> product = batch.Add(api.CreateRequest().WithUrlGet("api/products/1")).As<ProductDto>();
 
             await using BatchResult result = await batch.SendAsync();
-            Assert.Equal(["4", "1", "2", "3"], server.Received.Select(x => x.Id));
-            Assert.Equal(["4", "1", "2", "3"], result.Items.Select(x => x.Id));
-            Assert.Equal(50_000, server.Received[2].Body.Length);
+            Assert.Equal(["1", "3", "4", "2"], server.Received.Select(x => x.Id));
+            Assert.Equal(["1", "3", "4", "2"], result.Items.Select(x => x.Id));
+            Assert.Equal(50_000, server.Received[3].Body.Length);
+            // Both JSON results arrived before the downloads: readable in any order right away.
+            Assert.Equal(50_000, upload.GetResult());
             Assert.Equal("a", product.GetResult().Name);
 
-            // Later items cannot be read before the first stream item.
-            Assert.Throws<InvalidOperationException>(() => upload.GetResult());
-            InvalidOperationException early = await Assert.ThrowsAsync<InvalidOperationException>(() => upload.GetResultAsync());
-            Assert.Contains("'1'", early.Message);
-
+            // Downloads are forward-only among themselves.
             Stream stream = await file.OpenAsync();
             InvalidOperationException open = await Assert.ThrowsAsync<InvalidOperationException>(() => file2.OpenAsync());
             Assert.Contains("read it to end, dispose it, or call Skip()", open.Message);
             using (StreamReader reader = new(stream)) Assert.Equal(100_000, (await reader.ReadToEndAsync()).Length);
-
-            Assert.Equal(50_000, await upload.GetResultAsync());
             Stream second = await file2.OpenAsync();
-            await second.DisposeAsync(); // discards the rest
+            await second.DisposeAsync();
             Assert.Equal("application/octet-stream", file2.Item.Response!.ContentType);
+        }
+
+        [Fact]
+        public async Task JsonAfterDownloadOnWire_NeedsTheDownloadPassedFirst()
+        {
+            // Request order answered as is: the download is in front of the JSON part.
+            (TestApi api, _) = Create();
+            BatchBuilder batch = api.Batch();
+            BatchStreamHandle file = batch.Add(api.CreateRequest().WithUrlGet("api/file")).AsStream();
+            BatchResultHandle<ProductDto> product = batch.Add(api.CreateRequest().WithUrlGet("api/products/1")).As<ProductDto>();
+            await using BatchResult result = await batch.SendAsync();
+            Assert.Throws<InvalidOperationException>(() => product.GetResult());
+            InvalidOperationException early = await Assert.ThrowsAsync<InvalidOperationException>(() => product.GetResultAsync());
+            Assert.Contains("'1'", early.Message);
+            file.Skip();
+            Assert.Equal("a", (await product.GetResultAsync()).Name);
         }
 
         [Fact]
