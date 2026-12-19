@@ -23,9 +23,10 @@ gọi, batch request và HTTP/2. Người đọc: người viết/duy trì các 
 - **Server chạy item song song rồi trả cùng lúc** (user chốt 2026-12-19, thay cho "chạy tuần tự"): đọc part theo thứ
   tự trên dây, part có body nhỏ (≤ `MaxBufferedRequestSize`) được buffer và chạy ngay thành task riêng (tối đa
   `MaxConcurrency`); part upload (body dài hơn) chạy với stream của part, part sau chỉ đọc khi upload đã đọc hết. Response
-  JSON/lỗi được buffer; download dừng ở **cổng** tại lần ghi body đầu. Khi mọi item xong hoặc đang chờ cổng: ghi hết
-  part đã buffer (theo thứ tự trên dây), rồi thả từng download một (theo thứ tự trên dây), mỗi cái stream thẳng part của
-  nó. Xem mục "Thứ tự trong batch".
+  JSON/lỗi được buffer; download dừng ở **cổng** tại lần ghi body đầu. Một writer chạy cạnh vòng đọc ghi part đã buffer
+  ngay khi item xong và không có item nào đang stream (agent sửa 2026-12-19 theo review, thay cho "ghi khi mọi item
+  xong": giữ part tới cuối tốn tới `MaxItems` × 1 MiB bộ nhớ); thả từng download một, mỗi cái stream thẳng part của nó.
+  Xem mục "Thứ tự trong batch".
 - **Batch có hỗ trợ stream** cả download (`Task<Stream>`) lẫn upload (body `Stream`) (user chốt 2026-12-19):
   - client **chỉ dời item upload** (body stream) xuống cuối request, giữ thứ tự Add giữa chúng; item JSON/form và
     download giữ thứ tự Add (user chốt 2026-12-19, thay cho "dời mọi item stream xuống cuối"); part response ghép với
@@ -33,10 +34,11 @@ gọi, batch request và HTTP/2. Người đọc: người viết/duy trì các 
   - kết quả JSON/upload đọc theo thứ tự nào cũng được khi part đã tới (part JSON đi qua trong lúc tìm item khác được
     buffer, giới hạn `MaxBufferedPartSize`); download đọc tuần tự với nhau theo thứ tự trên dây: download đang đứng
     trước chưa đọc hết/dispose/`Skip()` mà đụng item sau nó thì `InvalidOperationException` ("read it to end, dispose
-    it, or call Skip()"); dispose thì bỏ phần còn lại (xả tối đa `MaxDrainBytes`, chỉ khi còn item chưa đọc);
+    it, or call Skip()"); dispose thì bỏ phần còn lại (xả tối đa `MaxDrainBytes`, chỉ khi còn item chưa đọc; quá thì
+    bỏ phần còn lại của batch, mọi item chưa đọc lỗi);
   - `Skip()` trên `BatchItemHandle`/`BatchStreamHandle`/handle kết quả (user chốt 2026-12-19): đánh dấu bỏ item, gọi
     trước hay sau `SendAsync` đều được; tới lượt (hoặc ngay nếu đang là item hiện tại) thì body bị đọc bỏ không cần mở,
-    item sau đọc được; `OpenAsync`/`GetResult` sau `Skip()` ném `InvalidOperationException`; stream đã mở thì không
+    item sau đọc được; xả tối đa `MaxDrainBytes` như dispose (agent sửa 2026-12-19 theo review, thay cho "xả hết"); `OpenAsync`/`GetResult` sau `Skip()` ném `InvalidOperationException`; stream đã mở thì không
     `Skip()` được, dispose để bỏ;
   - chỉ body thật sự là stream (`StreamContent`, multipart, body `Stream` của contract) mới là upload bị dời xuống
     cuối; body đã buffer (`FormUrlEncodedContent`, `StringContent`, `ByteArrayContent`) giữ vị trí như JSON (user chốt
@@ -55,7 +57,7 @@ gọi, batch request và HTTP/2. Người đọc: người viết/duy trì các 
 - **Mặc định batch server** (user chốt 2026-12-19, đổi được qua `TqkBatchOptions`): `InheritedHeaders` =
   `Authorization`, `Cookie` (luôn có) + `Accept-Language`, `Accept`, `User-Agent` (đổi được); `MaxPartBodySize` 30 MiB;
   `MaxItems` 20; `AllowedPathPrefixes` `api/`. Thêm (agent chọn 2026-12-19, user giữ mặc định): `MaxConcurrency` 8,
-  `MaxPendingStreams` 4, `PendingStreamTimeout` 30 s, `MaxBufferedRequestSize` 64 KiB, `MaxBufferedResponseSize` 1 MiB;
+  `MaxPendingStreams` 8 (đổi từ 4 ngày 2026-12-19 khi thành giới hạn cứng, xem "Thứ tự trong batch"), `PendingStreamTimeout` 30 s, `MaxBufferedRequestSize` 64 KiB, `MaxBufferedResponseSize` 1 MiB;
   client `MaxBufferedPartSize` 32 MiB, `MaxDrainBytes` 1 MiB.
 - Ngoài phạm vi: phụ thuộc giữa các item (`dependsOn`); ghi backlog.
 - Chia đợt: đợt 1 = `Contracts` + `Http` (client, wire dùng chung) + chuyển `Integration`; đợt 2 = `Http.AspNetCore`
@@ -72,21 +74,34 @@ Ví dụ (user đưa 2026-12-19): Add 1 upload, 2 JSON, 3 download, 4 JSON.
 | Request trên dây | 2, 3, 4, 1 | client chỉ dời upload xuống cuối |
 | Chạy | 2, 3, 4 song song; 1 khi tới part của nó | body nhỏ được buffer nên item chạy ngay; upload đọc thẳng từ dây |
 | Item 3 | chạy tới lần ghi body đầu rồi dừng ở cổng | download không buffer |
-| Response trên dây | 2, 4, 1, 3 | part đã buffer ghi trước (theo thứ tự trên dây), download sau |
+| Response trên dây | 2, 4, 1 (theo thứ tự xong), rồi 3 | part đã buffer ghi ngay khi xong, download thả khi mọi item xong hoặc chờ |
 
 - Cổng (`BatchItemGate`): response không phải JSON (`application/json`, `application/problem+json`, `+json`) dừng ở
   lần ghi/flush body đầu; response JSON vượt `MaxBufferedResponseSize` cũng chuyển sang dừng ở cổng (phần đã buffer ghi
   trước khi stream tiếp), không bị cắt. Response không có body thì buffer.
-- Item dừng ở cổng không chiếm chỗ `MaxConcurrency`. Đủ `MaxPendingStreams` item đang chờ thì batch ghi phần đã xong và
-  thả các download đó trước khi chạy thêm item (part sau sẽ đứng sau các download này).
-- `PendingStreamTimeout`: chờ quá hạn thì item nhận part 504 `INTERNAL_ERROR` (head chưa ghi nên thay được bằng part
-  lỗi).
+- Writer (`PumpAsync`) là nơi duy nhất ghi part hoặc thả item ở cổng. Nó ghi part đã buffer khi không có item nào đang
+  stream, và thả một item đang chờ khi: (1) item đó là upload chưa đọc hết body; (2) vòng đọc đang chờ chỗ dưới
+  `MaxPendingStreams`; (3) đã đọc hết part và mọi item xong hoặc đang chờ.
+- Upload chạm cổng trước khi đọc hết body (agent sửa 2026-12-19 theo review): vòng đọc chỉ đọc part sau khi upload
+  đọc hết body hoặc chạy xong, không bao giờ đọc song song với item; upload đó được thả ngay (sau các part đã xong) để
+  stream response trong lúc đọc tiếp body. Trước đây vòng đọc đi tiếp và xả mất body của upload (cắt im lặng).
+- Item dừng ở cổng không chiếm chỗ `MaxConcurrency`. `MaxPendingStreams` là giới hạn CỨNG (agent sửa 2026-12-19 theo
+  review, trước là mềm): item sau chỉ bắt đầu khi số item đang dở (chạy, chờ cổng, đang stream) nhỏ hơn giới hạn, vì
+  chỉ item đang dở mới có thể chạm cổng; trong lúc chờ, writer thả một item để có chỗ. Đặt nhỏ hơn `MaxConcurrency` thì
+  cũng giảm số item chạy cùng lúc; mặc định đổi 4 → 8 cho bằng `MaxConcurrency`.
+- `PendingStreamTimeout` đo thời gian batch KHÔNG tiến triển, không phải thời gian item chờ (agent sửa 2026-12-19 theo
+  review: hai download 40 s thì cái sau từng bị 504): mỗi part được ghi và mỗi item được thả chạy xong đặt lại đồng hồ
+  của mọi item đang chờ; đồng hồ dừng trong lúc một item đang stream (`BatchGateClock`). Quá hạn thì item nhận part 504
+  `INTERNAL_ERROR` (head chưa ghi nên thay được bằng part lỗi).
+- Body batch hỏng (multipart sai, `IOException`, `BadHttpRequestException` vì vượt `MaxRequestBodySize`) lúc đọc part,
+  head part hay phần body được buffer: chưa ghi gì thì 400 cho cả batch (chờ item đang chạy xong), đã ghi thì abort
+  kết nối.
 - Lỗi (exception, `HttpContext.Abort()`) trước khi byte nào của item lên dây → part lỗi 500; lỗi sau khi part đã lên
   dây (download đã được thả) → abort kết nối.
 - Rủi ro: item chờ ở cổng giữ DI scope và mọi thứ nó đang giữ (lock, transaction) tới khi được thả; item khác cùng batch
   chờ lock đó sẽ làm trễ cả batch tới timeout. Đừng giữ lock qua lần ghi body đầu của download.
 - `ContinueOnError = false`: sau item lỗi đầu tiên, item chưa chạy nhận 424 `BATCH_ITEM_SKIPPED`, item đang chạy vẫn
-  chạy xong.
+  chạy xong. Item dừng ở cổng với status >= 400 tính là lỗi ngay lúc chạm cổng (trước khi trả chỗ `MaxConcurrency`).
 - Client đọc: `SendAsync` đọc các part JSON tới trước download đầu tiên; hủy (`CancellationToken`) lúc đang chờ giữa
   hai part hoặc trong head part thì batch vẫn đọc tiếp được (reader đọc head bằng con trỏ riêng, xong mới chốt); hủy
   giữa body JSON thì mọi item chưa đọc lỗi (với HTTP/1.1, `HttpClient` có thể đóng kết nối khi hủy). `BatchResult`
@@ -202,14 +217,17 @@ Chi tiết dùng và ghi chú host (IIS, Cloudflare) ở [README của gói](../
   hop-by-hop `Connection`, `Transfer-Encoding`, `Expect`, `Upgrade`, `Keep-Alive`, `TE`, `Trailer`, `Proxy-*` bị bỏ).
   Xác thực **chạy lại từng item** từ header kế thừa (auth middleware đứng sau batch); `User` khởi đầu bằng `User` của
   batch. Danh tính: xem "Một batch một danh tính" ở tóm tắt.
-- Response chỉ bắt đầu khi mọi item xong hoặc chờ ở cổng: item JSON chậm làm trễ cả response; download client đọc
-  chậm làm trễ download sau nó. Response batch đã bắt đầu thì status ngoài luôn 200.
+- Part JSON ghi ngay khi xong; download chờ ở cổng tới khi mọi item xong hoặc chờ (hoặc để có chỗ): item JSON chậm làm
+  trễ download; download client đọc chậm làm trễ mọi part sau nó. Response batch đã bắt đầu thì status ngoài luôn 200.
 - Feature con giống Kestrel: `IHttpMaxRequestBodySizeFeature` riêng mỗi item (khởi đầu `MaxPartBodySize`, chỉ đọc khi
   đã đọc body) để `[RequestSizeLimit]` có tác dụng; đọc/ghi đồng bộ theo `AllowSynchronousIO`; status/header chỉ đọc
   sau khi bắt đầu ghi; hoàn tất item thì complete `PipeWriter`; head part response không có `Content-Length` (boundary
   đóng khung body). Không hỗ trợ trailer/upgrade/WebSocket. `IHttpContextAccessor` trỏ vào item trong luồng async của
-  chính item, xoá khi item xong.
-- Body part ≤ `MaxBufferedRequestSize` được buffer; dài hơn là upload, truyền cho item dưới dạng stream forward-only.
+  chính item, xoá khi item xong. Item chạy với `ExecutionContext` trống (`SuppressFlow`), chỉ mang `Activity.Current` và
+  culture sang (agent sửa 2026-12-19 theo review): setter của `HttpContextAccessor` xoá holder dùng chung chảy theo
+  `ExecutionContext`, nên gán trong luồng chép từ batch làm request batch mất `HttpContext`.
+- Body part ≤ `MaxBufferedRequestSize` được buffer (cấp theo `Content-Length`, không có thì nới dần từ 4 KiB, không cấp
+  sẵn cả `MaxBufferedRequestSize` cho mỗi item); dài hơn là upload, truyền cho item dưới dạng stream forward-only.
   Response JSON buffer, download stream thẳng sau khi được thả ở cổng.
 - Lỗi xảy ra sau khi part response đã lên dây: abort kết nối (client sẽ báo lỗi item đó và các item chưa đọc).
 - Giới hạn: `MaxItems` (mặc định 20). Vì đọc stream không buffer nên chỉ biết vượt khi item thừa tới, lúc các item
