@@ -54,16 +54,16 @@ namespace TqkLibrary.Asp.ToolKit.Http.HttpClientHandles
 
             if (response.Headers.TryGetValues("Set-Cookie", out var newCookies))
             {
-                // Inner handler có thể đã tự theo redirect: cookie thuộc về URI cuối cùng, không phải URI gốc
+                // The inner handler may have followed redirects: cookies belong to the final URI, not the original one
                 Uri cookieUri = response.RequestMessage?.RequestUri ?? request.RequestUri!;
-                // CookieContainer tự thread-safe nên không cần khoá; khoá cũ còn làm rò response khi bị huỷ lúc chờ
+                // CookieContainer is thread-safe so no lock is needed; the old lock also leaked the response when cancelled while waiting
                 foreach (var cookieHeader in newCookies)
                 {
                     try
                     {
-                        // Dùng CookieContainer.SetCookies (native RFC 6265 parser của .NET) thay cho
-                        // SetCookieHeaderValue parse thủ công — tránh edge case không tương thích với
-                        // behavior mặc định của SocketsHttpHandler khi UseCookies=true.
+                        // CookieContainer.SetCookies (the .NET RFC 6265 parser) instead of parsing
+                        // SetCookieHeaderValue by hand: avoids edge cases that differ from the default
+                        // SocketsHttpHandler behavior with UseCookies=true.
                         CookieContainer.SetCookies(cookieUri, cookieHeader);
                     }
                     catch (CookieException)

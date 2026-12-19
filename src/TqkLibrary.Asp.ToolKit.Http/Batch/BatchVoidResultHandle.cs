@@ -14,7 +14,18 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch
         /// <summary>The untyped item (id, raw response).</summary>
         public BatchItemHandle Item { get; }
 
-        /// <summary>Throws when the item failed (same exceptions as <see cref="BatchResultHandle{T}.GetResult"/>).</summary>
-        public void GetResult() => _read();
+        /// <summary>Throws when the item failed (same rules as <see cref="BatchResultHandle{T}.GetResult"/>).</summary>
+        public void GetResult()
+        {
+            Item.EnsureReadSync();
+            _read();
+        }
+
+        /// <summary>Async variant (same rules as <see cref="BatchResultHandle{T}.GetResultAsync"/>).</summary>
+        public async Task GetResultAsync(CancellationToken cancellationToken = default)
+        {
+            await Item.EnsureReadAsync(cancellationToken).ConfigureAwait(false);
+            _read();
+        }
     }
 }

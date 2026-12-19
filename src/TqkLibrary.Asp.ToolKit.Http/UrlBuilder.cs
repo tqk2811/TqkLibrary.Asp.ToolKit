@@ -180,7 +180,7 @@ namespace TqkLibrary.Asp.ToolKit.Http
             string? query = _nameValueCollection.ToString();
             if (string.IsNullOrWhiteSpace(query)) return _url;
 
-            // Giữ fragment ở cuối và nối tiếp query sẵn có trong url thay vì thêm '?' lần hai
+            // Keep the fragment at the end and append to a query already in the url instead of adding a second '?'
             string url = _url;
             string fragment = string.Empty;
             int hashIndex = url.IndexOf('#');
@@ -194,11 +194,11 @@ namespace TqkLibrary.Asp.ToolKit.Http
         }
 
         /// <summary>
-        /// Đổi giá trị sang chuỗi theo InvariantCulture để server đọc được bất kể culture của máy client
+        /// Values are converted with InvariantCulture so the server reads them whatever the client culture is
         /// </summary>
         static bool IsParamList(object? value, out IEnumerable? enumerable)
         {
-            // Chỉ trải mảng/list giá trị; string, byte[], dictionary, JToken... giữ nguyên là một giá trị
+            // Only spread arrays/lists of values; string, byte[], dictionary, JsonElement... stay a single value
             if (value is ICollection collection && value is not byte[] && value is not IDictionary)
             {
                 enumerable = collection;

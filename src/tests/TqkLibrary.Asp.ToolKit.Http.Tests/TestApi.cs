@@ -2,12 +2,12 @@ namespace TqkLibrary.Asp.ToolKit.Http.Tests
 {
     sealed class TestApi : BaseApi
     {
-        public TestApi(FakeHandler handler) : base(new HttpClient(handler) { BaseAddress = new Uri("http://localhost/") })
+        public TestApi(HttpMessageHandler handler) : base(new HttpClient(handler) { BaseAddress = new Uri("http://localhost/") })
         {
-            Handler = handler;
+            Handler = handler as FakeHandler;
         }
 
-        public FakeHandler Handler { get; }
+        public FakeHandler? Handler { get; }
     }
 
     public sealed class ProductDto

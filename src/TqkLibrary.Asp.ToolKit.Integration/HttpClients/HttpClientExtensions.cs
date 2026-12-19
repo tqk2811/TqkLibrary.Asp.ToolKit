@@ -43,6 +43,9 @@ namespace TqkLibrary.Asp.ToolKit.Integration.HttpClients
                 {
                     UseCookies = false,
                     AllowAutoRedirect = false,
+                    // HTTP/2: open more connections when the server's concurrent stream limit is reached instead
+                    // of queueing. The factory already rotates handlers, so no PooledConnectionLifetime is set.
+                    EnableMultipleHttp2Connections = true,
                 });
             });
             return services;

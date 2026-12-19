@@ -13,7 +13,7 @@ dotnet add package TqkLibrary.Asp.ToolKit.Integration
 ### HTTP client có kiểu (typed)
 
 `AddApiHttpClientFactory` đăng ký `IHttpClientFactory<T>` / `IHttpMessageHandlerFactory<T>` và đặt primary handler
-mặc định là `SocketsHttpHandler` với `UseCookies = false` và `AllowAutoRedirect = false`. Primary handler được
+mặc định là `SocketsHttpHandler` với `UseCookies = false`, `AllowAutoRedirect = false` và `EnableMultipleHttp2Connections = true`. Primary handler được
 pool và dùng chung cho cả process, nên không được giữ cookie hay tự follow redirect (đây chỉ là giá trị mặc định:
 `ConfigurePrimaryHttpMessageHandler` đặt riêng cho từng client về sau sẽ ghi đè chúng).
 
@@ -43,8 +43,8 @@ Với API dựng bằng `TqkLibrary.Asp.ToolKit.ViewModels.AspNetCore` (thành c
 - `ExecuteApiVoidAsync()`: cho endpoint không có dữ liệu.
 - Mã lỗi: ném `ApiException<ApiErrorResponse>`, `Body` là lỗi của server (`Error.Code`, `Error.Fields`...).
 
-Cấu hình JSON mặc định (`ApiBase.CreateDefaultJsonSerializerSettings()`) là camelCase, bỏ null; truyền
-`JsonSerializerSettings` riêng vào constructor thứ hai để khớp với server.
+Cấu hình JSON mặc định (`ApiBase.CreateDefaultJsonSerializerOptions()`, System.Text.Json) là camelCase, bỏ null khi ghi; truyền
+`JsonSerializerOptions` riêng vào constructor thứ hai để khớp với server.
 
 ```csharp
 public sealed class ProductApi(IHttpClientFactory<ProductApi> factory) : ApiBase(factory.CreateClient())
@@ -77,7 +77,7 @@ existingContainer.LoadCookies(saved);
 ## Phụ thuộc
 
 Target net10.0. Phụ thuộc `Microsoft.AspNetCore.Http.Extensions`, `Microsoft.Extensions.Configuration`,
-`Microsoft.Extensions.Http`, `Newtonsoft.Json`, `System.Security.Cryptography.Xml`, `TqkLibrary.Asp.ToolKit.Http`
+`Microsoft.Extensions.Http`, `System.Security.Cryptography.Xml`, `TqkLibrary.Asp.ToolKit.Http`
 và `TqkLibrary.Asp.ToolKit.ViewModels`. Từ 3.0.0 không còn phụ thuộc `TqkLibrary.Http` và `TqkLibrary.Utils`.
 
 ## Liên kết

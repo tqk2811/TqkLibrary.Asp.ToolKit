@@ -81,7 +81,7 @@ namespace TqkLibrary.Asp.ToolKit.Http.Tests
         {
             TestApi api = Create(HttpStatusCode.OK, """{"requestId":"r"}""");
             await api.CreateRequest().WithUrlPostJson("api/x", new { FirstName = "a", Missing = (string?)null }).ExecuteApiVoidAsync();
-            Assert.Equal("""{"firstName":"a"}""", api.Handler.Requests[0].Body);
+            Assert.Equal("""{"firstName":"a"}""", api.Handler!.Requests[0].Body);
         }
     }
 }

@@ -1,6 +1,5 @@
 using Microsoft.Extensions.Logging;
-using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
+using System.Text.Json;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -13,7 +12,7 @@ using TqkLibrary.Asp.ToolKit.Http.Enums;
 using TqkLibrary.Asp.ToolKit.Http.Exceptions;
 using TqkLibrary.Asp.ToolKit.Http.Streams;
 using TqkLibrary.Asp.ToolKit.ViewModels;
-using TqkLibrary.Asp.ToolKit.ViewModels.Batch;
+using TqkLibrary.Asp.ToolKit.Http.Batch.Models;
 
 namespace TqkLibrary.Asp.ToolKit.Http
 {
@@ -200,7 +199,7 @@ namespace TqkLibrary.Asp.ToolKit.Http
         public RequestBuilder WithJsonBody(object obj, Encoding encoding)
         {
             if (obj == null) throw new ArgumentNullException(nameof(obj));
-            string json = JsonConvert.SerializeObject(obj, _baseApi.DefaultJsonSerializerSettings);
+            string json = JsonSerializer.Serialize(obj, obj.GetType(), _baseApi.JsonSerializerOptions);
             this._baseApi._logger?.LogTrace($"{nameof(WithJsonBody)}: {{json}}",json);
             this._httpContent = new StringContent(json, encoding, "application/json");
             this._httpContentDispose = true;
@@ -251,26 +250,17 @@ sec-ch-ua-form-factors:
         }
 
         /// <summary>
-        /// 
-        /// </summary>
-        /// <returns></returns>
-        /// <exception cref="InvalidOperationException"></exception>
-        /// <summary>
-        /// Exports this request as a <see cref="BatchRequestItem"/> without sending it: method, path relative to
-        /// <see cref="HttpClient.BaseAddress"/> (query included), headers and the JSON body.
+        /// Exports this request as a <see cref="BatchRequestPart"/> without sending it: method, path relative to
+        /// <see cref="HttpClient.BaseAddress"/> (query included), headers and the body. A body not set with
+        /// <see cref="WithJsonBody(object)"/> (stream, file, form) makes it a stream item
+        /// (<see cref="BatchRequestPart.IsStreamBody"/>), which a batch moves to its end.
         /// The client bearer token is not copied: the batch request itself carries it.
         /// </summary>
-        /// <exception cref="InvalidOperationException">
-        /// No url/method, an absolute url outside <see cref="HttpClient.BaseAddress"/>, or a body that was not set with
-        /// <see cref="WithJsonBody(object)"/> (file/stream/form content cannot be batched).
-        /// </exception>
-        public BatchRequestItem ToBatchItem(string id)
+        /// <exception cref="InvalidOperationException">No url/method, or an absolute url outside <see cref="HttpClient.BaseAddress"/>.</exception>
+        public BatchRequestPart ToBatchPart(string id)
         {
             if (string.IsNullOrEmpty(id)) throw new ArgumentNullException(nameof(id));
             if (_method == null || _uri == null) throw new InvalidOperationException("Method or uri is null.");
-            if (_httpContent is not null && _jsonBody is null)
-                throw new InvalidOperationException(
-                    $"Request '{_method} {_uri}' has a non-JSON body ({_httpContent.GetType().Name}): only JSON requests can be batched.");
 
             string path;
             if (_uri.IsAbsoluteUri)
@@ -285,20 +275,25 @@ sec-ch-ua-form-factors:
                 path = _uri.OriginalString.TrimStart('/');
             }
 
-            Dictionary<string, string[]>? headers = _headers.Count == 0
-                ? null
-                : _headers.ToDictionary(x => x.Key, x => new[] { x.Value }, StringComparer.OrdinalIgnoreCase);
-
-            return new BatchRequestItem
+            return new BatchRequestPart
             {
                 Id = id,
                 Method = _method.Method,
-                Path = path,
-                Headers = headers,
-                Body = _jsonBody is null ? null : JToken.Parse(_jsonBody),
+                PathAndQuery = path,
+                Headers = _headers.ToList(),
+                Content = _jsonBody is not null
+                    ? new StringContent(_jsonBody, Encoding.UTF8, "application/json")
+                    : _httpContent,
+                DisposeContent = _jsonBody is not null || _httpContentDispose,
+                IsStreamBody = _jsonBody is null && _httpContent is not null,
             };
         }
 
+        /// <summary>
+        /// 
+        /// </summary>
+        /// <returns></returns>
+        /// <exception cref="InvalidOperationException"></exception>
         public Task<HttpResponseMessage> ExecuteAsync(CancellationToken cancellationToken = default)
             => ExecuteAsync(_completionOption, cancellationToken);
 
@@ -319,7 +314,11 @@ sec-ch-ua-form-factors:
             // when HttpResponseMessage.RequestMessage is null.
             _resolvedUri = uri;
 
-            using HttpRequestMessage httpRequestMessage = new HttpRequestMessage(_method, uri);
+            using HttpRequestMessage httpRequestMessage = new HttpRequestMessage(_method, uri)
+            {
+                Version = _baseApi.HttpVersion,
+                VersionPolicy = _baseApi.HttpVersionPolicy,
+            };
             try
             {
                 if (_httpContent != null)
@@ -385,7 +384,7 @@ sec-ch-ua-form-factors:
         /// Marks the body of a 2xx response of this call as secret (e.g. an endpoint that returns a freshly
         /// issued token). If that body then fails to deserialize into TResult, the thrown <see cref="ApiException"/>
         /// has <see cref="ApiException.IsBodySensitive"/> set: its Message, ToString, Data and debugger display
-        /// omit the body, and the Newtonsoft inner exception is replaced by a summary that keeps no value.
+        /// omit the body, and the JSON inner exception is replaced by a summary that keeps no value.
         /// Error bodies (non 2xx) are still printed, they are needed for diagnosis.
         /// </summary>
         /// <returns></returns>
@@ -476,7 +475,7 @@ sec-ch-ua-form-factors:
                     {
                         try
                         {
-                            return JsonConvert.DeserializeObject<TResult>(content_res, _baseApi.DefaultJsonSerializerSettings)!;
+                            return _baseApi.DeserializeJson<TResult>(content_res)!;
                         }
                         catch (Exception ex)
                         {
@@ -498,7 +497,7 @@ sec-ch-ua-form-factors:
         /// Builds the <see cref="ApiException"/> for a failed call, with every piece of context the response
         /// still holds. Must run before the response is disposed.
         /// </summary>
-        ApiException CreateApiException<TException>(HttpResponseMessage rep, string? content, Exception? deserializeError)
+        internal ApiException CreateApiException<TException>(HttpResponseMessage rep, string? content, Exception? deserializeError)
             where TException : class
         {
             ApiErrorKind kind = deserializeError is null ? ApiErrorKind.HttpStatus : ApiErrorKind.DeserializeFailed;
@@ -531,12 +530,12 @@ sec-ch-ua-form-factors:
             {
                 try
                 {
-                    body = JsonConvert.DeserializeObject<TException>(content!, _baseApi.DefaultJsonSerializerSettings);
+                    body = _baseApi.DeserializeJson<TException>(content);
                 }
                 catch (Exception ex)
                 {
                     // An error body that is not JSON (an HTML error page, a proxy notice) must NOT leak a raw
-                    // JsonReaderException: callers catching ApiException would miss it and the stack trace would
+                    // JsonException: callers catching ApiException would miss it and the stack trace would
                     // point at the wrong place. Keep it as InnerException, RawBody still carries the evidence.
                     innerException ??= ex;
                 }
@@ -553,18 +552,13 @@ sec-ch-ua-form-factors:
             };
         }
 
-        /// <summary>
-        /// Newtonsoft messages quote the offending value (e.g. <c>Could not convert string to integer: sk-...</c>,
-        /// <c>Error converting value "sk-..." to type ...</c>), so for a secret body only the exception type and
-        /// the position are kept; the original exception, and its own inner chain, are dropped.
-        /// </summary>
         /// <summary>Reads the body as an <see cref="ApiErrorResponse"/> when it looks like one; never throws.</summary>
         ApiErrorResponse? TryReadApiErrorResponse(string? content)
         {
             if (string.IsNullOrWhiteSpace(content) || content.TrimStart()[0] != '{') return null;
             try
             {
-                ApiErrorResponse? response = JsonConvert.DeserializeObject<ApiErrorResponse>(content, _baseApi.DefaultJsonSerializerSettings);
+                ApiErrorResponse? response = _baseApi.DeserializeJson<ApiErrorResponse>(content);
                 return response?.Error is null ? null : response;
             }
             catch (JsonException)
@@ -573,22 +567,18 @@ sec-ch-ua-form-factors:
             }
         }
 
+        /// <summary>
+        /// JSON error messages and inner exceptions may quote the offending value, so for a secret body only the
+        /// exception type and the position are kept; the original exception, and its own inner chain, are dropped.
+        /// </summary>
         static Exception RedactJsonError(Exception error)
         {
             const string omitted = "message omitted: sensitive body";
-            switch (error)
-            {
-                case JsonReaderException reader:
-                    return new JsonReaderException(
-                        $"{error.GetType().FullName} ({omitted}). Path '{reader.Path}', line {reader.LineNumber}, position {reader.LinePosition}.",
-                        reader.Path ?? string.Empty, reader.LineNumber, reader.LinePosition, null);
-                case JsonSerializationException serialization:
-                    return new JsonSerializationException(
-                        $"{error.GetType().FullName} ({omitted}). Path '{serialization.Path}', line {serialization.LineNumber}, position {serialization.LinePosition}.",
-                        serialization.Path ?? string.Empty, serialization.LineNumber, serialization.LinePosition, null);
-                default:
-                    return new Exception($"{error.GetType().FullName} ({omitted}).");
-            }
+            if (error is JsonException json)
+                return new JsonException(
+                    $"{error.GetType().FullName} ({omitted}). Path '{json.Path}', line {json.LineNumber}, position {json.BytePositionInLine}.",
+                    json.Path, json.LineNumber, json.BytePositionInLine);
+            return new Exception($"{error.GetType().FullName} ({omitted}).");
         }
 
         /// <summary>

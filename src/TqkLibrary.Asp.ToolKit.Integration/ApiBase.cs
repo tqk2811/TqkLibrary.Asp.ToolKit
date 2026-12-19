@@ -1,4 +1,4 @@
-using Newtonsoft.Json;
+using System.Text.Json;
 using TqkLibrary.Asp.ToolKit.Http;
 
 namespace TqkLibrary.Asp.ToolKit.Integration
@@ -13,18 +13,18 @@ namespace TqkLibrary.Asp.ToolKit.Integration
     /// </summary>
     public abstract class ApiBase : BaseApi, IBaseAddress
     {
-        /// <summary>Uses <see cref="BaseApi.CreateDefaultJsonSerializerSettings"/>.</summary>
+        /// <summary>Uses <see cref="BaseApi.CreateDefaultJsonSerializerOptions"/>.</summary>
         protected ApiBase(HttpClient httpClient)
-            : this(httpClient, CreateDefaultJsonSerializerSettings())
+            : this(httpClient, CreateDefaultJsonSerializerOptions())
         {
         }
 
         /// <param name="httpClient">Client to send requests with (not disposed by this class).</param>
-        /// <param name="jsonSerializerSettings">Settings matching the server's serializer.</param>
-        protected ApiBase(HttpClient httpClient, JsonSerializerSettings jsonSerializerSettings)
+        /// <param name="jsonSerializerOptions">Options matching the server's serializer.</param>
+        protected ApiBase(HttpClient httpClient, JsonSerializerOptions jsonSerializerOptions)
             : base(httpClient ?? throw new ArgumentNullException(nameof(httpClient)))
         {
-            DefaultJsonSerializerSettings = jsonSerializerSettings ?? throw new ArgumentNullException(nameof(jsonSerializerSettings));
+            JsonSerializerOptions = jsonSerializerOptions ?? throw new ArgumentNullException(nameof(jsonSerializerOptions));
         }
 
         /// <inheritdoc />

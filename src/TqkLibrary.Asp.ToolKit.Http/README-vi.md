@@ -4,10 +4,11 @@
 
 Client HTTP cho envelope của `TqkLibrary.Asp.ToolKit.ViewModels`, thay cho gói ngoài `TqkLibrary.Http`.
 
-- `BaseApi` + `RequestBuilder` + `UrlBuilder` (API fluent như `TqkLibrary.Http`); `CreateRequest()` public để code ngoài client tạo request.
+- `BaseApi` + `RequestBuilder` + `UrlBuilder` (API fluent như `TqkLibrary.Http`); `CreateRequest()` public để code ngoài client tạo request. JSON dùng System.Text.Json (camelCase, bỏ null khi ghi), khớp `ViewModels.AspNetCore`.
 - `ExecuteApiAsync<T>` / `ExecuteApiResponseAsync<T>` / `ExecuteApiVoidAsync` trong `Extensions.RequestBuilderApiExtensions`.
 - `ApiException` có `ApiError` và `RequestId` khi body lỗi là `ApiErrorResponse`.
-- Batch: `api.Batch()` → `Add(request)` → `.As<T>()` / `.AsResponse<T>()` / `.AsVoid()` → `SendAsync()` → `GetResult()`.
-  Lỗi cấp batch ném ở `SendAsync`, lỗi từng item ném ở `GetResult`. Chỉ batch được request JSON; stream/file báo lỗi.
+- HTTP/2: mặc định xin 2.0, tự hạ về 1.1 (`https://` thương lượng qua ALPN); `http://` vẫn 1.1, muốn h2c thì gọi `UseHttp2Cleartext()`. Muốn chạy song song thì `Task.WhenAll` các lời gọi thường.
+- Batch `multipart/mixed`: `api.Batch()` → `Add(request)` → `.As<T>()` / `.AsResponse<T>()` / `.AsVoid()` / `.AsStream()` → `SendAsync()` trả `BatchResult` (phải dispose) → `GetResult()` / `GetResultAsync()` / `OpenAsync()`.
+  Item stream (body không phải JSON hoặc `AsStream()`) bị dời xuống cuối batch; đọc tuần tự, stream trước phải đọc hết hoặc dispose rồi mới đọc item sau.
 
 Ví dụ đầy đủ ở README tiếng Anh; thiết kế ở [ContractHttpDesign-vi.md](../../Docs/designs/ContractHttpDesign-vi.md).

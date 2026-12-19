@@ -1,6 +1,6 @@
 using Microsoft.Extensions.Logging;
-using Newtonsoft.Json;
-using Newtonsoft.Json.Serialization;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using TqkLibrary.Asp.ToolKit.Http.Batch;
 using System;
 using System.Net;
@@ -22,24 +22,57 @@ namespace TqkLibrary.Asp.ToolKit.Http
         /// </summary>
         internal protected readonly HttpClient _httpClient;
 
+        JsonSerializerOptions _jsonSerializerOptions = CreateDefaultJsonSerializerOptions();
+
         /// <summary>
-        /// Settings used to serialize request bodies and deserialize responses; defaults to
-        /// <see cref="CreateDefaultJsonSerializerSettings"/>. Null uses <see cref="JsonConvert.DefaultSettings"/>.
+        /// Options used to serialize request bodies and deserialize responses; defaults to
+        /// <see cref="CreateDefaultJsonSerializerOptions"/>. Must match the server's serializer.
         /// </summary>
-        internal protected JsonSerializerSettings? DefaultJsonSerializerSettings { get; set; } = CreateDefaultJsonSerializerSettings();
+        internal protected JsonSerializerOptions JsonSerializerOptions
+        {
+            get => _jsonSerializerOptions;
+            set => _jsonSerializerOptions = value ?? throw new ArgumentNullException(nameof(value));
+        }
+
+        /// <summary>
+        /// HTTP version requested for every call; default 2.0. With <see cref="HttpVersionPolicy"/> =
+        /// <see cref="System.Net.Http.HttpVersionPolicy.RequestVersionOrLower"/> the connection falls back to HTTP/1.1
+        /// when the server (or a plain <c>http://</c> address without TLS/ALPN) does not offer HTTP/2.
+        /// </summary>
+        public Version HttpVersion { get; set; } = System.Net.HttpVersion.Version20;
+
+        /// <summary>How <see cref="HttpVersion"/> is negotiated; default <see cref="System.Net.Http.HttpVersionPolicy.RequestVersionOrLower"/>.</summary>
+        public HttpVersionPolicy HttpVersionPolicy { get; set; } = HttpVersionPolicy.RequestVersionOrLower;
+
+        /// <summary>
+        /// Forces HTTP/2 without TLS (h2c, prior knowledge): <see cref="HttpVersion"/> 2.0 with
+        /// <see cref="System.Net.Http.HttpVersionPolicy.RequestVersionExact"/>. For internal <c>http://</c> services whose
+        /// Kestrel endpoint speaks HTTP/2 (<c>Http2</c> or <c>Http1AndHttp2</c>); calls fail if the server does not.
+        /// Over <c>https://</c> the default (2.0 or lower, negotiated by ALPN) already uses HTTP/2 when offered.
+        /// </summary>
+        public void UseHttp2Cleartext()
+        {
+            HttpVersion = System.Net.HttpVersion.Version20;
+            HttpVersionPolicy = HttpVersionPolicy.RequestVersionExact;
+        }
 
         /// <summary>Relative path of the batch endpoint used by <see cref="Batch()"/>. Default <c>api/$batch</c>.</summary>
-        public string BatchPath { get; set; } = "api/$batch";
+        public string BatchPath { get; set; } = TqkLibrary.Asp.ToolKit.Http.Batch.Wire.BatchWireConstants.DefaultBatchPath;
 
         /// <summary>
-        /// camelCase, nulls ignored. Empty strings are still sent (unlike an ignore-empty-string resolver): otherwise a
-        /// request resetting a field to empty would silently mean "leave unchanged".
+        /// System.Text.Json web defaults (camelCase, case-insensitive read, numbers in strings accepted) with nulls
+        /// ignored when writing; matches the default of <c>TqkLibrary.Asp.ToolKit.ViewModels.AspNetCore</c>.
+        /// Empty strings are still sent: otherwise a request resetting a field to empty would silently mean
+        /// "leave unchanged". Dictionary keys are written as-is.
         /// </summary>
-        public static JsonSerializerSettings CreateDefaultJsonSerializerSettings() => new()
+        public static JsonSerializerOptions CreateDefaultJsonSerializerOptions() => new(JsonSerializerDefaults.Web)
         {
-            ContractResolver = new CamelCasePropertyNamesContractResolver(),
-            NullValueHandling = NullValueHandling.Ignore,
+            DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         };
+
+        /// <summary>Deserializes <paramref name="json"/>; an empty or whitespace body gives <c>default</c> instead of throwing.</summary>
+        internal T? DeserializeJson<T>(string? json)
+            => string.IsNullOrWhiteSpace(json) ? default : JsonSerializer.Deserialize<T>(json, _jsonSerializerOptions);
 
         /// <summary>
         /// 

@@ -15,7 +15,7 @@ dotnet add package TqkLibrary.Asp.ToolKit.Integration
 ### Typed HTTP clients
 
 `AddApiHttpClientFactory` registers `IHttpClientFactory<T>` / `IHttpMessageHandlerFactory<T>` and sets the default
-primary handler to a `SocketsHttpHandler` with `UseCookies = false` and `AllowAutoRedirect = false`. The primary
+primary handler to a `SocketsHttpHandler` with `UseCookies = false`, `AllowAutoRedirect = false` and `EnableMultipleHttp2Connections = true`. The primary
 handler is pooled and shared by the whole process, so it must not hold cookies or follow redirects (these are only
 defaults: a later per-client `ConfigurePrimaryHttpMessageHandler` overrides them).
 
@@ -45,8 +45,8 @@ owned) and call the `RequestBuilderApiExtensions` of `TqkLibrary.Asp.ToolKit.Htt
 - `ExecuteApiVoidAsync()`: for endpoints without data.
 - Error status: `ApiException<ApiErrorResponse>` whose `Body` is the server's error (`Error.Code`, `Error.Fields`...).
 
-The default JSON settings (`ApiBase.CreateDefaultJsonSerializerSettings()`) are camelCase with nulls ignored; pass
-your own `JsonSerializerSettings` to the second constructor to match the server.
+The default JSON settings (`ApiBase.CreateDefaultJsonSerializerOptions()`, System.Text.Json) are camelCase with nulls ignored when writing; pass
+your own `JsonSerializerOptions` to the second constructor to match the server.
 
 ```csharp
 public sealed class ProductApi(IHttpClientFactory<ProductApi> factory) : ApiBase(factory.CreateClient())
@@ -79,7 +79,7 @@ existingContainer.LoadCookies(saved);
 ## Dependencies
 
 Targets net10.0. Depends on `Microsoft.AspNetCore.Http.Extensions`, `Microsoft.Extensions.Configuration`,
-`Microsoft.Extensions.Http`, `Newtonsoft.Json`, `System.Security.Cryptography.Xml`, `TqkLibrary.Asp.ToolKit.Http`
+`Microsoft.Extensions.Http`, `System.Security.Cryptography.Xml`, `TqkLibrary.Asp.ToolKit.Http`
 and `TqkLibrary.Asp.ToolKit.ViewModels`. Since 3.0.0 no dependency on `TqkLibrary.Http` / `TqkLibrary.Utils`.
 
 ## Links

@@ -14,10 +14,22 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch
         /// <summary>The untyped item (id, raw response).</summary>
         public BatchItemHandle Item { get; }
 
-        /// <summary>Result of the item.</summary>
-        /// <exception cref="InvalidOperationException">The batch has not been sent yet.</exception>
-        /// <exception cref="Exceptions.ApiException{T}">The item failed; <c>Body</c>/<c>ApiError</c> carry the server error.</exception>
-        /// <exception cref="Exceptions.ApiException">The item succeeded but the body could not be read, or the server did not answer it.</exception>
-        public T GetResult() => _read();
+        /// <summary>Result of an item already read (every JSON item is read by <see cref="BatchBuilder.SendAsync"/>).</summary>
+        /// <exception cref="InvalidOperationException">Not sent yet, or the item is a stream item not read yet (use <see cref="GetResultAsync"/>).</exception>
+        /// <exception cref="Exceptions.ApiException{T}">The item failed; <c>ApiError</c> carries the server error.</exception>
+        /// <exception cref="Exceptions.ApiException">The body could not be read, the server did not answer the item, or the connection broke.</exception>
+        public T GetResult()
+        {
+            Item.EnsureReadSync();
+            return _read();
+        }
+
+        /// <summary>Like <see cref="GetResult"/>, reading the connection up to this item when needed.</summary>
+        /// <exception cref="InvalidOperationException">An earlier stream item is still open (read it to end or dispose it first).</exception>
+        public async Task<T> GetResultAsync(CancellationToken cancellationToken = default)
+        {
+            await Item.EnsureReadAsync(cancellationToken).ConfigureAwait(false);
+            return _read();
+        }
     }
 }

@@ -1,4 +1,4 @@
-using Newtonsoft.Json;
+using System.Text.Json;
 using System;
 using System.Net.Http;
 using System.Text;
@@ -82,11 +82,13 @@ namespace TqkLibrary.Asp.ToolKit.Http.Exceptions
             }
         }
 
+        static readonly JsonSerializerOptions IndentedOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+
         static string Format(T body)
         {
             try
             {
-                return JsonConvert.SerializeObject(body, Formatting.Indented);
+                return JsonSerializer.Serialize(body, IndentedOptions);
             }
             catch
             {

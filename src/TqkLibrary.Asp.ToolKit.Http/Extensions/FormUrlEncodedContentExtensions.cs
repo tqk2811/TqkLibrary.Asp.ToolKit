@@ -1,4 +1,4 @@
-using Newtonsoft.Json;
+using System.Text.Json.Serialization;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -13,7 +13,7 @@ namespace TqkLibrary.Asp.ToolKit.Http.Extensions
     {
         /// <summary>
         /// Builds a form from the public properties of <paramref name="obj"/>. The key is the name in
-        /// <see cref="JsonPropertyAttribute"/> when given, otherwise the property name; null properties are skipped.
+        /// <see cref="JsonPropertyNameAttribute"/> when given, otherwise the property name; null properties are skipped.
         /// </summary>
         /// <param name="obj"></param>
         /// <returns></returns>
@@ -31,8 +31,8 @@ namespace TqkLibrary.Asp.ToolKit.Http.Extensions
 
                 string key = p.Name;
 
-                var prop = p.GetCustomAttributes(false).OfType<JsonPropertyAttribute>().FirstOrDefault();
-                if (!string.IsNullOrWhiteSpace(prop?.PropertyName)) key = prop!.PropertyName!;
+                var prop = p.GetCustomAttributes(false).OfType<JsonPropertyNameAttribute>().FirstOrDefault();
+                if (!string.IsNullOrWhiteSpace(prop?.Name)) key = prop!.Name;
 
                 keyValuePairs[key] = value.ToString() ?? string.Empty;
             }
