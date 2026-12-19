@@ -4,7 +4,7 @@
 	<metadata>
 		<id>$id$</id>
 		<version>$version$</version>
-		<description>HTTP API client: fluent RequestBuilder / UrlBuilder, BaseApi, ApiException with the parsed ApiErrorResponse, cookie/redirect handlers, ExecuteApiAsync envelope unwrap for TqkLibrary.Asp.ToolKit.ViewModels, and batch requests (N calls in one HTTP request with per-item results).</description>
+		<description>HTTP API client: fluent RequestBuilder / UrlBuilder, BaseApi, ApiException with the parsed ApiErrorResponse, cookie/redirect handlers, ExecuteApiAsync envelope unwrap for TqkLibrary.Asp.ToolKit.ViewModels, batch requests (N calls in one HTTP request with per-item results), and a source generator implementing contract interfaces ([GenerateApiClient]) with batchable request factories.</description>
 		<authors>tqk2811</authors>
 		<projectUrl>https://github.com/tqk2811/TqkLibrary.Asp.ToolKit</projectUrl>
 		<repository type="git" url="https://github.com/tqk2811/TqkLibrary.Asp.ToolKit.git"/>
@@ -22,5 +22,6 @@
 		<file src="bin\Release\net10.0\TqkLibrary.Asp.ToolKit.Http.dll" target="lib\net10.0\" />
 		<file src="bin\Release\net10.0\TqkLibrary.Asp.ToolKit.Http.pdb" target="lib\net10.0\" />
 		<file src="bin\Release\net10.0\TqkLibrary.Asp.ToolKit.Http.xml" target="lib\net10.0\" />
+		<file src="..\TqkLibrary.Asp.ToolKit.Http.Generator\bin\Release\netstandard2.0\TqkLibrary.Asp.ToolKit.Http.Generator.dll" target="analyzers\dotnet\cs\" />
 	</files>
 </package>

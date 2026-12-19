@@ -24,4 +24,9 @@
 		<PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
 	</ItemGroup>
 
+	<!-- The contract client generator ships inside this package (analyzers/dotnet/cs, see the nuspec): build it, do not reference it -->
+	<ItemGroup>
+		<ProjectReference Include="..\TqkLibrary.Asp.ToolKit.Http.Generator\TqkLibrary.Asp.ToolKit.Http.Generator.csproj" ReferenceOutputAssembly="false" PrivateAssets="all" />
+	</ItemGroup>
+
 </Project>
