@@ -86,9 +86,9 @@ Việc còn treo và đề xuất của thư viện. Mỗi mục: vấn đề, v
 - Vì sao: lệch route/binding chỉ lộ khi gọi thật; analyzer báo lỗi lúc biên dịch.
 - Ngày ghi: 2026-12-19
 
-### [Thấp] Contract hỗ trợ file/stream (upload, download)
+### [Thấp] Contract: metadata cho file/stream (tên file, Content-Type, multipart/form-data)
 
-- Vấn đề: method contract trả `Task<Stream>` chỉ dùng cho lời gọi đơn, chưa có attribute/quy ước upload (multipart) hay download có tên file/Content-Type; batch cấm stream.
+- Vấn đề: contract đã nhận `Task<Stream>` và body `Stream` (cả trong batch), nhưng chưa có quy ước khai tên file, Content-Type của download, hay upload kiểu `multipart/form-data` nhiều file kèm trường.
 - Vị trí: `Docs/designs/ContractHttpDesign-vi.md` (mục "Tóm tắt quyết định").
 - Vì sao: tải file là nhu cầu thường gặp; hiện phải viết tay bằng `RequestBuilder`.
 - Ngày ghi: 2026-12-19
