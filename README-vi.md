@@ -29,6 +29,7 @@ dotnet add package TqkLibrary.Asp.ToolKit.Queue
 | `TqkLibrary.Asp.ToolKit.Auth.Api` | API sở hữu phiên đăng nhập | Session token mờ không xoay vòng, kiểm phiên mỗi request (có cache ngắn), hạn trượt ghi có giới hạn tần suất |
 | `TqkLibrary.Asp.ToolKit.Caching` | Web hoặc API (hoặc cả hai) | Cache `stale-while-refresh` theo nhóm (group), vô hiệu hoá theo group, kênh vô hiệu hoá giữa hai process qua HTTP |
 | `TqkLibrary.Asp.ToolKit.Queue` | Bất kỳ host nào cần xếp hàng việc nền | Hàng đợi điều phối trong process: chính sách cho chạy (trần song song), chia lượt công bằng theo khoá, vé await kết quả |
+| `TqkLibrary.Asp.ToolKit.Contracts` | Server và client dùng chung interface contract | Attribute `ApiRoute`, `ApiGet`..., `ApiFrom*` và luật binding; thiết kế ở [ContractHttpDesign-vi.md](Docs/designs/ContractHttpDesign-vi.md) |
 
 Web và API là hai app tách biệt: Web cài `Auth.Web`, API cài `Auth.Api`. `Caching` và `Queue` độc lập với các package còn lại.
 
