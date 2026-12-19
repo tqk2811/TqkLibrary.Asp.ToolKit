@@ -26,6 +26,13 @@ namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Batch.Models
 
         public required bool AllowSynchronousIO { get; init; }
 
+        /// <summary>Activity of the batch request, parent of the items' activities.</summary>
+        public System.Diagnostics.Activity? Activity { get; init; }
+
+        public required System.Globalization.CultureInfo Culture { get; init; }
+
+        public required System.Globalization.CultureInfo UICulture { get; init; }
+
         /// <summary>Lifetime of the batch request (abort token and abort).</summary>
         public required IHttpRequestLifetimeFeature Lifetime { get; init; }
     }

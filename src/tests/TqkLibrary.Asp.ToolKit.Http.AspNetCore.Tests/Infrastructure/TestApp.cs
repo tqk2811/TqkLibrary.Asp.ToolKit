@@ -24,12 +24,19 @@ namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Tests.Infrastructure
 
         public TestApi Api { get; }
 
+        /// <summary>Plain client of the test server, for reading a response while it streams.</summary>
+        public HttpClient CreateClient() => new(_host.GetTestServer().CreateHandler()) { BaseAddress = new Uri("http://localhost/") };
+
         public IServiceProvider Services => _host.Services;
 
         public static Task<TestApp> StartAsync(Action<TqkBatchOptions>? configure = null)
             => StartAsync(configure, typeof(ProductController), typeof(FileController));
 
-        public static async Task<TestApp> StartAsync(Action<TqkBatchOptions>? configure, params Type[] controllers)
+        public static Task<TestApp> StartAsync(Action<TqkBatchOptions>? configure, params Type[] controllers)
+            => StartAsync(configure, null, controllers);
+
+        /// <param name="beforeBatch">Adds middlewares before <c>UseTqkBatch</c> (they run once per batch).</param>
+        public static async Task<TestApp> StartAsync(Action<TqkBatchOptions>? configure, Action<IApplicationBuilder>? beforeBatch, params Type[] controllers)
         {
             IHost host = new HostBuilder()
                 .ConfigureWebHost(web => web
@@ -55,6 +62,7 @@ namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Tests.Infrastructure
                     .Configure(app =>
                     {
                         app.UseTqkRequestId();
+                        beforeBatch?.Invoke(app);
                         app.UseTqkBatch(configure: configure);
                         app.UseTqkApiExceptionWrapper();
                         app.UseRouting();

@@ -64,22 +64,28 @@ namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Options
         public int MaxConcurrency { get; set; } = 8;
 
         /// <summary>
-        /// Most stream (download) items held at their gate at once; default 4. When this many are held, the batch
-        /// writes the parts finished so far and streams the held items before starting more items, so later parts
-        /// then come after those downloads.
+        /// Most items in flight at once (running, held at their stream gate, or streaming), so also the most stream
+        /// (download) items held at once: a hard bound. Default 8. The next item starts only while fewer are in
+        /// flight; meanwhile the batch streams a held item to make room. With a value below
+        /// <see cref="MaxConcurrency"/> it also lowers how many items run at once.
         /// </summary>
-        public int MaxPendingStreams { get; set; } = 4;
+        public int MaxPendingStreams { get; set; } = 8;
 
         /// <summary>
-        /// Longest time a stream item waits at its gate; default 30 s (<see cref="Timeout.InfiniteTimeSpan"/>: no
-        /// limit). Past it the item fails with a 504 <c>INTERNAL_ERROR</c> part (nothing of it was written yet).
+        /// Longest time a held stream item waits while the batch makes NO progress; default 30 s
+        /// (<see cref="Timeout.InfiniteTimeSpan"/>: no limit). It is not the time the item is held: every part written
+        /// and every released item that ended gives each held item the full time again, and the time is paused while
+        /// another item streams its part. Past it the item fails with a 504 <c>INTERNAL_ERROR</c> part (nothing of it
+        /// was written yet).
         /// </summary>
         public TimeSpan PendingStreamTimeout { get; set; } = TimeSpan.FromSeconds(30);
 
         /// <summary>
-        /// Request body bytes buffered per part; default 64 KiB. A part body that fits is buffered and its item starts
-        /// right away; a longer one is an upload: the item reads the rest from the connection, so the next part is
-        /// read only once the upload body was consumed (uploads run one after another on the wire).
+        /// Request body bytes buffered per part; default 64 KiB. A part body that fits is buffered (in a buffer sized
+        /// by its <c>Content-Length</c>, or grown as it is read) and its item starts right away; a longer one is an
+        /// upload: the item reads the rest from the connection, so the next part is read only once the upload body
+        /// was consumed (uploads run one after another on the wire). An upload that starts its response before it
+        /// read its whole body is streamed at once instead of being held.
         /// </summary>
         public int MaxBufferedRequestSize { get; set; } = 64 * 1024;
 
