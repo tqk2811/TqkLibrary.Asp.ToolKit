@@ -50,9 +50,9 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch
         public long MaxBufferedPartSize { get; set; } = 32L * 1024 * 1024;
 
         /// <summary>
-        /// Most bytes drained when a download stream is disposed before its end while later items are still unread;
-        /// default 1 MiB. Past it the rest of the batch response is dropped: every unread item fails.
-        /// <see cref="BatchItemHandle.Skip"/> always drains the whole part (it asks for that).
+        /// Most bytes drained when a download stream is disposed before its end while later items are still unread,
+        /// or when a download is discarded with <see cref="BatchItemHandle.Skip"/>; default 1 MiB. Past it the rest of
+        /// the batch response is dropped: every unread item fails.
         /// </summary>
         public long MaxDrainBytes { get; set; } = 1024 * 1024;
 

@@ -30,13 +30,7 @@ namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Tests
         /// <summary>Like <see cref="SendRawAsync"/>, in response wire order with the part ids.</summary>
         internal static async Task<List<(string Id, int Status, string Body, ApplicationHttpHead Head)>> SendRawWireAsync(TestApp app, params string[] heads)
         {
-            StringBuilder wire = new();
-            for (int i = 0; i < heads.Length; i++)
-                wire.Append("--b1\r\nContent-Type: application/http; msgtype=request\r\nContent-ID: <").Append(i + 1).Append(">\r\n\r\n").Append(heads[i]).Append("\r\n");
-            wire.Append("--b1--\r\n");
-            ByteArrayContent content = new(Encoding.ASCII.GetBytes(wire.ToString()));
-            content.Headers.TryAddWithoutValidation("Content-Type", "multipart/mixed; boundary=b1");
-            using HttpResponseMessage response = await app.Api.CreateRequest().WithUrlPost("api/$batch", content).WithCheckStatusCode(false).ExecuteAsync();
+            using HttpResponseMessage response = await app.Api.CreateRequest().WithUrlPost("api/$batch", RawContent(heads)).WithCheckStatusCode(false).ExecuteAsync();
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             MultipartMixedReader reader = new(await response.Content.ReadAsStreamAsync(), MultipartMixedWriter.GetBoundary(response.Content.Headers.ContentType!.ToString()));
             List<(string, int, string, ApplicationHttpHead)> items = new();
@@ -47,6 +41,18 @@ namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Tests
                 items.Add((section.ContentId!, head.ParseStatusLine().StatusCode, await body.ReadToEndAsync(), head));
             }
             return items;
+        }
+
+        /// <summary>Batch body with one part per raw <c>application/http</c> request, Content-IDs 1, 2, ...</summary>
+        internal static ByteArrayContent RawContent(params string[] heads)
+        {
+            StringBuilder wire = new();
+            for (int i = 0; i < heads.Length; i++)
+                wire.Append("--b1\r\nContent-Type: application/http; msgtype=request\r\nContent-ID: <").Append(i + 1).Append(">\r\n\r\n").Append(heads[i]).Append("\r\n");
+            wire.Append("--b1--\r\n");
+            ByteArrayContent content = new(Encoding.ASCII.GetBytes(wire.ToString()));
+            content.Headers.TryAddWithoutValidation("Content-Type", "multipart/mixed; boundary=b1");
+            return content;
         }
 
         [Fact]
@@ -307,6 +313,34 @@ namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Tests
                 await using Stream stream = await broken.OpenAsync();
                 await stream.CopyToAsync(Stream.Null);
             });
+            await Assert.ThrowsAnyAsync<ApiException>(() => after.OpenAsync());
+        }
+
+        [Fact]
+        public async Task SkipBeforeReached_DrainsAtMostMaxDrainBytes()
+        {
+            await using TestApp app = await TestApp.StartAsync();
+            BatchBuilder batch = app.Api.Batch();
+            batch.MaxDrainBytes = 64 * 1024;
+            BatchStreamHandle skipped = batch.Add(Get(app, "api/files/download?size=2000000&gated=false")).AsStream();
+            BatchStreamHandle after = batch.Add(Get(app, "api/files/download?size=10&gated=false")).AsStream();
+            skipped.Skip();
+            await using BatchResult result = await batch.SendAsync();
+            await Assert.ThrowsAnyAsync<ApiException>(() => after.OpenAsync());
+        }
+
+        [Fact]
+        public async Task SkipOfCurrentStream_DrainsAtMostMaxDrainBytes()
+        {
+            await using TestApp app = await TestApp.StartAsync();
+            BatchBuilder batch = app.Api.Batch();
+            batch.MaxDrainBytes = 64 * 1024;
+            BatchStreamHandle skipped = batch.Add(Get(app, "api/files/download?size=2000000&gated=false")).AsStream();
+            BatchStreamHandle after = batch.Add(Get(app, "api/files/download?size=10&gated=false")).AsStream();
+            await using BatchResult result = await batch.SendAsync();
+            // Reaches the first download (now in front, unread), then refuses to pass it.
+            await Assert.ThrowsAsync<InvalidOperationException>(() => after.OpenAsync());
+            skipped.Skip();
             await Assert.ThrowsAnyAsync<ApiException>(() => after.OpenAsync());
         }
     }

@@ -158,7 +158,9 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch
 
         /// <summary>
         /// Discards this item: its body is drained without being opened when the reader reaches it (or right away
-        /// when it is the current stream item), so later items can be read. Can be called before or after sending.
+        /// when it is the current stream item), so later items can be read; at most <c>MaxDrainBytes</c> of a download
+        /// is drained, past that the rest of the batch response is dropped and every unread item fails. Can be called
+        /// before or after sending.
         /// Reading the result or opening the stream afterwards throws. An already opened stream is discarded by
         /// disposing it instead.
         /// </summary>

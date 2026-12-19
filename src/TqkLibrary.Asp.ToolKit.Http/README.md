@@ -57,9 +57,9 @@ await using Stream stream = await file.OpenAsync(ct);   // bound to the connecti
   `Add`). Headers added later by `OnBeforeRequestAsync` or a `CookieContainer` are not visible to that check; the
   server rejects such parts anyway. Use separate batches for different users.
 - Upload items (a streamed request body) are sent at the END of the request, in Add order; every other item keeps
-  its Add order. The server answers in its own order (JSON and error parts first, then downloads), and parts are
-  matched to handles by `Content-ID`. Example: Add 1 upload, 2 JSON, 3 download, 4 JSON → request 2, 3, 4, 1 →
-  response 2, 4, 1, 3.
+  its Add order. The server answers in its own order (finished parts as they finish, held downloads usually last),
+  and parts are matched to handles by `Content-ID`. Example: Add 1 upload, 2 JSON, 3 download, 4 JSON → request
+  2, 3, 4, 1 → response 2, 4, 1 in the order they finished, then 3.
 - `SendAsync` reads the JSON parts that arrive before the first download, so their `GetResult()` works right away,
   in any order. Downloads are forward-only among themselves: read the current one to end, dispose it, or `Skip()` it
   before opening the next (otherwise `InvalidOperationException`); `GetResultAsync` reads up to a JSON part that comes
@@ -67,7 +67,7 @@ await using Stream stream = await file.OpenAsync(ct);   // bound to the connecti
   download parts never are.
 - Disposing a download before its end drains the rest only when later items are still unread, at most
   `MaxDrainBytes` (default 1 MiB); past that the rest of the batch is dropped and every unread item fails. `Skip()`
-  always drains the whole part.
+  of a download drains at most `MaxDrainBytes` too, with the same result past it.
 - Cancelling `GetResultAsync`/`OpenAsync` while it waits between parts (or inside a part head) leaves the batch
   readable; cancelling while a JSON body is being read fails every unread item (the connection state is unknown).
   On HTTP/1.1, `HttpClient` may also close the connection on cancellation, which then fails the rest.

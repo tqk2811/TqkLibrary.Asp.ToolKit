@@ -129,13 +129,24 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch
             _result.AbandonConnection(_handle);
         }
 
-        /// <summary>Discards the whole rest (used by <see cref="BatchItemHandle.Skip"/>, which asks for that).</summary>
-        internal async Task DrainAllAsync()
+        /// <summary>
+        /// Discards the rest for <see cref="BatchItemHandle.Skip"/>, up to <see cref="BatchResult.MaxDrainBytes"/>:
+        /// past that the rest of the batch is dropped.
+        /// </summary>
+        internal async Task DrainAsync()
         {
+            long drained = 0;
             byte[] skip = new byte[8192];
             try
             {
-                while (await ReadAsync(skip, CancellationToken.None).ConfigureAwait(false) > 0) { }
+                int read;
+                while (drained <= _result.MaxDrainBytes && (read = await ReadAsync(skip, CancellationToken.None).ConfigureAwait(false)) > 0) drained += read;
+                if (!_finished)
+                {
+                    _finished = true;
+                    _handle.MarkStreamFinished();
+                    _result.AbandonConnection(_handle, "was skipped");
+                }
             }
             catch
             {

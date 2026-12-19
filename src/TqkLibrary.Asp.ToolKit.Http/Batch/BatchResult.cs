@@ -12,7 +12,8 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch
     /// order (finished JSON parts first, then stream items). Parts are read forward-only; a JSON (or error) part
     /// passed while seeking another item is buffered, so JSON results can be read in any order. A stream
     /// (download) part is never buffered: while it is in front on the wire, read it to end, dispose it or call
-    /// <c>Skip()</c> on it before reading anything that comes after it.
+    /// <c>Skip()</c> on it before reading anything that comes after it. Disposing or skipping drains at most
+    /// <c>MaxDrainBytes</c> of it; past that the rest of the batch response is dropped and every unread item fails.
     /// </para>
     /// <para>
     /// Not thread-safe: reading results from two threads at once throws <see cref="InvalidOperationException"/>.
@@ -115,7 +116,7 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch
             if (_openStream is null || _openStream.IsStreamFinished) return true;
             if (_openStream.IsSkipped && _openStream.TryTakeUnopenedStream(out Stream? unopened))
             {
-                if (unopened is BatchItemStream item) await item.DrainAllAsync().ConfigureAwait(false);
+                if (unopened is BatchItemStream item) await item.DrainAsync().ConfigureAwait(false);
                 else await unopened.DisposeAsync().ConfigureAwait(false);
                 return _openStream is null || _openStream.IsStreamFinished;
             }
@@ -129,10 +130,10 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch
 
         internal void OnStreamFault(Exception exception) => Fault(exception);
 
-        /// <summary>A disposed stream had more left than <see cref="MaxDrainBytes"/>: give up the connection.</summary>
-        internal void AbandonConnection(BatchItemHandle handle)
+        /// <summary>A disposed or skipped stream had more left than <see cref="MaxDrainBytes"/>: give up the connection.</summary>
+        internal void AbandonConnection(BatchItemHandle handle, string what = "was disposed")
         {
-            Fault(new ApiException($"Batch stream item '{handle.Id}' was disposed with more than {MaxDrainBytes} bytes left; the rest of the batch response was dropped.")
+            Fault(new ApiException($"Batch stream item '{handle.Id}' {what} with more than {MaxDrainBytes} bytes left; the rest of the batch response was dropped.")
             {
                 Kind = ApiErrorKind.DeserializeFailed,
                 StatusCode = _response.StatusCode,
@@ -183,10 +184,14 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch
 
                 if (handle.IsStreamDownload && handle.IsSkipped && status >= 200 && status <= 299)
                 {
-                    // Skipped before it was reached: discard the body without buffering it.
-                    await section.Body.CopyToAsync(Stream.Null, cancellationToken).ConfigureAwait(false);
+                    // Skipped before it was reached: discard the body without buffering it, up to MaxDrainBytes.
                     handle.Complete(headOnly, RequestId);
+                    long drained = 0;
+                    byte[] skip = new byte[8192];
+                    int skipped;
+                    while (drained <= MaxDrainBytes && (skipped = await section.Body.ReadAsync(skip, cancellationToken).ConfigureAwait(false)) > 0) drained += skipped;
                     handle.MarkStreamFinished();
+                    if (drained > MaxDrainBytes) AbandonConnection(handle, "was skipped");
                     return;
                 }
                 if (handle.IsStreamDownload && status >= 200 && status <= 299)
