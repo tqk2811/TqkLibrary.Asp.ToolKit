@@ -11,6 +11,7 @@
   <Project Path="TqkLibrary.Asp.ToolKit.Auth.Web/TqkLibrary.Asp.ToolKit.Auth.Web.csproj" />
   <Project Path="TqkLibrary.Asp.ToolKit.Queue/TqkLibrary.Asp.ToolKit.Queue.csproj" />
   <Project Path="TqkLibrary.Asp.ToolKit.Contracts/TqkLibrary.Asp.ToolKit.Contracts.csproj" />
+  <Project Path="TqkLibrary.Asp.ToolKit.Http/TqkLibrary.Asp.ToolKit.Http.csproj" />
   <Folder Name="/tests/">
     <Project Path="tests/TqkLibrary.Asp.ToolKit.Queue.Tests/TqkLibrary.Asp.ToolKit.Queue.Tests.csproj" />
     <Project Path="tests/TqkLibrary.Asp.ToolKit.Auth.Api.Tests/TqkLibrary.Asp.ToolKit.Auth.Api.Tests.csproj" />
@@ -20,5 +21,6 @@
     <Project Path="tests/TqkLibrary.Asp.ToolKit.Integration.Tests/TqkLibrary.Asp.ToolKit.Integration.Tests.csproj" />
     <Project Path="tests/TqkLibrary.Asp.ToolKit.ViewModels.Tests/TqkLibrary.Asp.ToolKit.ViewModels.Tests.csproj" />
     <Project Path="tests/TqkLibrary.Asp.ToolKit.Contracts.Tests/TqkLibrary.Asp.ToolKit.Contracts.Tests.csproj" />
+    <Project Path="tests/TqkLibrary.Asp.ToolKit.Http.Tests/TqkLibrary.Asp.ToolKit.Http.Tests.csproj" />
   </Folder>
 </Solution>
