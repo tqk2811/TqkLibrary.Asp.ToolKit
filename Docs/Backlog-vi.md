@@ -79,13 +79,6 @@ Việc còn treo và đề xuất của thư viện. Mỗi mục: vấn đề, v
 - Vì sao: người dùng thư viện dễ nghĩ app tắt êm thì việc đã submit vẫn chạy. Gợi ý: thêm `DrainAsync(TimeSpan timeout)` hoặc `ShutdownMode`, và ghi rõ trong README là caller phải tự lưu việc bền (outbox) nếu cần.
 - Ngày ghi: 2026-11-30
 
-### [Vừa] Analyzer kiểm controller khớp interface contract
-
-- Vấn đề: controller cài interface contract (`TqkLibrary.Asp.ToolKit.Contracts`) nhưng vẫn có thể tự gắn route/binding ASP lệch với attribute `Api*` của interface; convention của `Http.AspNetCore` chỉ chép được khi controller không tự khai.
-- Vị trí: thiết kế ở `Docs/designs/ContractHttpDesign-vi.md` (mục "Luật contract và giới hạn").
-- Vì sao: lệch route/binding chỉ lộ khi gọi thật; analyzer báo lỗi lúc biên dịch.
-- Ngày ghi: 2026-12-19
-
 ### [Thấp] Contract: metadata cho file/stream (tên file, Content-Type, multipart/form-data)
 
 - Vấn đề: contract đã nhận `Task<Stream>` và body `Stream` (cả trong batch), nhưng chưa có quy ước khai tên file, Content-Type của download, hay upload kiểu `multipart/form-data` nhiều file kèm trường.

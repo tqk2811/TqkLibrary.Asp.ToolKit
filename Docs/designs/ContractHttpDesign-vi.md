@@ -166,6 +166,7 @@ Content-Type: application/json; charset=utf-8
 | `Http` | ViewModels, Logging.Abstractions | `BaseApi`, `RequestBuilder`, `UrlBuilder`, `ApiException`, handler cookie/redirect, unwrap envelope, batch client + wire |
 | `Integration` | Http | typed HttpClient factory, download/post, cookie persistence, `ApiBase` |
 | `Http.AspNetCore` (đợt 2) | Contracts, Http (wire), ViewModels.AspNetCore | convention MVC chép route/binding từ interface sang controller, endpoint batch |
+| `Http.AspNetCore.Analyzers` | netstandard2.0, Roslyn 4.13 | không phải gói riêng: dll nằm trong `analyzers/dotnet/cs` của gói `Http.AspNetCore`; báo lỗi TQKASP001-006 khi controller khai khác contract |
 | `Http.Generator` (đợt 3, đã làm) | netstandard2.0, Roslyn 4.13 | không phải gói riêng: dll nằm trong `analyzers/dotnet/cs` của gói `Http`; cài interface contract lên lớp `partial` và sinh `XxxRequests` |
 
 ## API client (gói `Http`)
@@ -287,6 +288,34 @@ Chi tiết dùng ở [README của gói Http](../../src/TqkLibrary.Asp.ToolKit.H
 - Interface là contract khi có `[ApiRoute]` hoặc có method mang `ApiGet`/`ApiPost`...; map method bằng
   `GetInterfaceMap`; route đặt tuyệt đối (không cộng `[Route]` của controller); action tự có route/method khác contract
   thì ném lúc khởi động; tham số `Stream` của body dùng binder đọc thẳng body.
+
+### Controller khai khác contract là lỗi (user chốt 2026-12-19)
+
+- Controller được khai lặp lại đúng contract (thừa nhưng khớp thì cho phép), khai khác là **lỗi** ở hai tầng:
+  - Khởi động: `ApiContractApplicationModelProvider` gom mọi chỗ lệch của app rồi ném một `ApiContractException`
+    (thay cho `InvalidOperationException` trước đây), mỗi dòng ghi controller, action, member interface, giá trị
+    contract và giá trị controller.
+  - Build: `DiagnosticAnalyzer` trong project `Http.AspNetCore.Analyzers`, đóng vào gói `Http.AspNetCore`, báo lỗi
+    (Error) cùng các trường hợp: `TQKASP001` `[Route]` controller, `TQKASP002` route action, `TQKASP003` HTTP method,
+    `TQKASP004` nguồn binding, `TQKASP005` tên binding, `TQKASP006` status 2xx.
+- Luật chi tiết (agent chọn theo brief, ghi ở README của `Http.AspNetCore`):
+  - `[Route]` ở controller phải không có hoặc bằng prefix `[ApiRoute]` của **mọi** contract controller cài (contract
+    không prefix thì không được có). Route contract vẫn đặt tuyệt đối nên `[Route]` controller không còn tác dụng
+    với action contract; luật này chặn hiểu nhầm là nó được cộng vào.
+  - Route action (cộng `[Route]` controller như MVC) so không phân biệt hoa thường, bỏ `/` đầu cuối; token
+    `[controller]`/`[action]` không thay, tính là lệch.
+  - HTTP method: mọi method khai (kể cả `[AcceptVerbs]` nhiều method) phải đúng method contract.
+  - Binding: `[From*]` phải cùng nguồn với contract (tường minh hoặc suy theo `ApiBindingRules`); `Name` (trừ body)
+    phải bằng tên contract, không phân biệt hoa thường. Tham số contract bỏ qua (`CancellationToken`) không kiểm.
+  - Status: chỉ `[ProducesResponseType]` mã 2xx khác `[ApiStatusCode]` (mặc định 200) là lệch; mã lỗi và kiểu
+    response không kiểm (envelope đổi kiểu thật nên so kiểu dễ báo nhầm).
+  - Attribute không định tuyến (`[Authorize]`, filter) không đụng tới.
+- Analyzer dùng chung source với generator (linked file `BindingRules.cs`, `RouteTemplate.cs`, `ParameterSource.cs`,
+  `RouteSegment.cs`) để luật binding mặc định không lệch giữa generator và analyzer; bản reflection vẫn là
+  `ApiBindingRules` của `Contracts`.
+- Analyzer nhận controller giống `ControllerFeatureProvider` (public, không abstract, không generic, tên kết thúc
+  `Controller` hoặc có `[Controller]` trong cây kế thừa, không `[NonController]`); bỏ qua cài tường minh,
+  `[NonAction]`, method không public. Attribute của method override được gộp từ method cha (MVC đọc inherit).
 
 ## Câu hỏi còn mở
 

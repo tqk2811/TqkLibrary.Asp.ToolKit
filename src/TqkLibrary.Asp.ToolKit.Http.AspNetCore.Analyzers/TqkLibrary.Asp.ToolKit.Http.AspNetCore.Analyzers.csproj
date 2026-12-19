@@ -1,0 +1,48 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+	<!--
+		Analyzer checking that controllers do not contradict their contract interfaces (TQKASP001-006). Not a package of
+		its own: TqkLibrary.Asp.ToolKit.Http.AspNetCore packs the dll into analyzers/dotnet/cs. ProjectBuildProperties.targets
+		is not imported (net10.0 + package settings do not apply). Same Roslyn version as Http.Generator.
+	-->
+	<PropertyGroup>
+		<TargetFramework>netstandard2.0</TargetFramework>
+		<LangVersion>12.0</LangVersion>
+		<Nullable>enable</Nullable>
+		<ImplicitUsings>disable</ImplicitUsings>
+		<IsRoslynComponent>true</IsRoslynComponent>
+		<EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
+		<IncludeBuildOutput>false</IncludeBuildOutput>
+		<IsPackable>false</IsPackable>
+		<GenerateDocumentationFile>false</GenerateDocumentationFile>
+	</PropertyGroup>
+
+	<PropertyGroup Condition="'$(Configuration)' == 'Release'">
+		<Deterministic>true</Deterministic>
+		<ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<PackageReference Include="Microsoft.CodeAnalysis.CSharp" PrivateAssets="all" />
+		<PackageReference Include="Microsoft.CodeAnalysis.Analyzers" PrivateAssets="all" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<AdditionalFiles Include="AnalyzerReleases.Shipped.md" />
+		<AdditionalFiles Include="AnalyzerReleases.Unshipped.md" />
+	</ItemGroup>
+
+	<!-- The contract rules (default binding, route templates) are the generator's Roslyn port of Contracts: shared source, no drift -->
+	<ItemGroup>
+		<Compile Include="..\TqkLibrary.Asp.ToolKit.Http.Generator\Helpers\BindingRules.cs" Link="Shared\BindingRules.cs" />
+		<Compile Include="..\TqkLibrary.Asp.ToolKit.Http.Generator\Helpers\RouteTemplate.cs" Link="Shared\RouteTemplate.cs" />
+		<Compile Include="..\TqkLibrary.Asp.ToolKit.Http.Generator\Enums\ParameterSource.cs" Link="Shared\ParameterSource.cs" />
+		<Compile Include="..\TqkLibrary.Asp.ToolKit.Http.Generator\Models\RouteSegment.cs" Link="Shared\RouteSegment.cs" />
+		<Compile Include="..\TqkLibrary.Asp.ToolKit.Http.Generator\Polyfills\IsExternalInit.cs" Link="Shared\IsExternalInit.cs" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<InternalsVisibleTo Include="TqkLibrary.Asp.ToolKit.Http.AspNetCore.Analyzers.Tests" />
+	</ItemGroup>
+
+</Project>

@@ -4,7 +4,7 @@
 	<metadata>
 		<id>$id$</id>
 		<version>$version$</version>
-		<description>ASP.NET Core server side of TqkLibrary.Asp.ToolKit.Contracts and the batch client: MVC convention copying routes, HTTP methods, bindings and success status from contract interfaces to controllers, and the multipart/mixed batch middleware (sequential items, streamed bodies, per-item DI scope).</description>
+		<description>ASP.NET Core server side of TqkLibrary.Asp.ToolKit.Contracts and the batch client: MVC convention copying routes, HTTP methods, bindings and success status from contract interfaces to controllers (a controller contradicting its contract fails at startup and, through the bundled analyzer, at build time), and the multipart/mixed batch middleware (sequential items, streamed bodies, per-item DI scope).</description>
 		<authors>tqk2811</authors>
 		<projectUrl>https://github.com/tqk2811/TqkLibrary.Asp.ToolKit</projectUrl>
 		<repository type="git" url="https://github.com/tqk2811/TqkLibrary.Asp.ToolKit.git"/>
@@ -28,5 +28,6 @@
 		<file src="bin\Release\net10.0\TqkLibrary.Asp.ToolKit.Http.AspNetCore.dll" target="lib\net10.0\" />
 		<file src="bin\Release\net10.0\TqkLibrary.Asp.ToolKit.Http.AspNetCore.pdb" target="lib\net10.0\" />
 		<file src="bin\Release\net10.0\TqkLibrary.Asp.ToolKit.Http.AspNetCore.xml" target="lib\net10.0\" />
+		<file src="..\TqkLibrary.Asp.ToolKit.Http.AspNetCore.Analyzers\bin\Release\netstandard2.0\TqkLibrary.Asp.ToolKit.Http.AspNetCore.Analyzers.dll" target="analyzers\dotnet\cs\" />
 	</files>
 </package>

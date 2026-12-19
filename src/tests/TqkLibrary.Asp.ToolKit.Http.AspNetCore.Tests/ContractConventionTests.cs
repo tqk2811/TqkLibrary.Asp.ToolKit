@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using System.Net;
+using TqkLibrary.Asp.ToolKit.Contracts.Exceptions;
 using TqkLibrary.Asp.ToolKit.Http.AspNetCore.Tests.Contracts;
 using TqkLibrary.Asp.ToolKit.Http.AspNetCore.Tests.Controllers;
 using TqkLibrary.Asp.ToolKit.Http.AspNetCore.Tests.Infrastructure;
@@ -53,16 +54,55 @@ namespace TqkLibrary.Asp.ToolKit.Http.AspNetCore.Tests
             Assert.Contains("\"data\":12345", await response.Content.ReadAsStringAsync());
         }
 
+        static async Task<ApiContractException> StartExpectingContractErrorAsync(params Type[] controllers)
+            => await Assert.ThrowsAsync<ApiContractException>(async () =>
+            {
+                await using TestApp app = await TestApp.StartAsync(null, controllers);
+                _ = app.Services.GetRequiredService<EndpointDataSource>().Endpoints;
+            });
+
         [Fact]
         public async Task ActionRouteDifferentFromContract_Throws()
         {
-            InvalidOperationException ex = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
-            {
-                await using TestApp app = await TestApp.StartAsync(null, typeof(ConflictController));
-                _ = app.Services.GetRequiredService<EndpointDataSource>().Endpoints;
-            });
-            Assert.Contains("api/conflict/b", ex.Message);
-            Assert.Contains("api/conflict/a", ex.Message);
+            ApiContractException ex = await StartExpectingContractErrorAsync(typeof(ConflictController));
+            Assert.Contains("ConflictController.GetAsync implements IConflictContract.GetAsync", ex.Message);
+            Assert.Contains("'api/conflict/b'", ex.Message);
+            Assert.Contains("'api/conflict/a'", ex.Message);
+        }
+
+        [Theory]
+        [InlineData(typeof(StrictControllerRouteMismatchController), "implements IStrictContract: the controller route is 'api/other' but the contract route prefix is 'api/strict'")]
+        [InlineData(typeof(StrictHttpMethodMismatchController), "GetAsync implements IStrictContract.GetAsync: the action HTTP method is 'PUT' but the contract method is 'GET'")]
+        [InlineData(typeof(StrictExtraHttpMethodController), "the action HTTP method is 'GET,PUT' but the contract method is 'GET'")]
+        [InlineData(typeof(StrictBindingSourceMismatchController), "parameter 'id' is bound from Query but the contract binds it from Path")]
+        [InlineData(typeof(StrictBindingNameMismatchController), "parameter 'tenant' is bound by name 'X-Other' but the contract name is 'X-Tenant'")]
+        [InlineData(typeof(StrictStatusMismatchController), "CreateAsync implements IStrictContract.CreateAsync: the action declares success status 200 but the contract status is 201")]
+        public async Task ControllerContradictingContract_Throws(Type controller, string expected)
+        {
+            ApiContractException ex = await StartExpectingContractErrorAsync(controller);
+            Assert.Contains(expected, ex.Message);
+        }
+
+        [Fact]
+        public async Task SeveralMismatches_AreListedTogether()
+        {
+            ApiContractException ex = await StartExpectingContractErrorAsync(typeof(StrictHttpMethodMismatchController), typeof(StrictStatusMismatchController));
+            Assert.Contains("StrictHttpMethodMismatchController.GetAsync", ex.Message);
+            Assert.Contains("StrictStatusMismatchController.CreateAsync", ex.Message);
+        }
+
+        [Fact]
+        public async Task RedundantDeclarationsEqualToContract_AreAllowed()
+        {
+            await using TestApp app = await TestApp.StartAsync(null, typeof(StrictController));
+            string got = await app.Api.CreateRequest().WithUrlGet("api/strict/5").WithHeader("X-Tenant", "t1").ExecuteApiAsync<string>();
+            Assert.Equal("5@t1", got);
+
+            using HttpResponseMessage created = await app.Api.CreateRequest().WithUrlPostJson("api/strict/items", new { Name = "n" }).ExecuteAsync();
+            Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+
+            string search = await app.Api.CreateRequest().WithUrlGet("api/strict/search?q=abc").ExecuteApiAsync<string>();
+            Assert.Equal("abc", search);
         }
 
         [Fact]

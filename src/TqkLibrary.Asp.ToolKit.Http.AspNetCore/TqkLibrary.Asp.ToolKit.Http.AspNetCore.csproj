@@ -32,4 +32,9 @@
 		</PropertyGroup>
 	</Target>
 
+	<!-- The contract controller analyzer ships inside this package (analyzers/dotnet/cs, see the nuspec): build it, do not reference it -->
+	<ItemGroup>
+		<ProjectReference Include="..\TqkLibrary.Asp.ToolKit.Http.AspNetCore.Analyzers\TqkLibrary.Asp.ToolKit.Http.AspNetCore.Analyzers.csproj" ReferenceOutputAssembly="false" PrivateAssets="all" />
+	</ItemGroup>
+
 </Project>

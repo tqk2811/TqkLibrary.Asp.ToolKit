@@ -8,6 +8,7 @@ namespace TqkLibrary.Asp.ToolKit.Http.Generator.Helpers
     /// <summary>
     /// Re-implementation of <c>TqkLibrary.Asp.ToolKit.Contracts.Helpers.ApiRouteTemplate</c> (netstandard2.0): change
     /// both together.
+    /// Also compiled into TqkLibrary.Asp.ToolKit.Http.AspNetCore.Analyzers (linked file).
     /// </summary>
     internal static class RouteTemplate
     {

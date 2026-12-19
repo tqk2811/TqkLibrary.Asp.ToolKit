@@ -33,10 +33,24 @@ public sealed class ProductController : ControllerBase, IProductApi
   of every parameter (`[FromRoute]`/`[FromQuery]`/`[FromBody]`/`[FromHeader(Name)]` equivalents) and
   `[ApiStatusCode]` (a `ProducesResponseType` plus the returned status; 204 drops the body).
 - A `Stream` body parameter is bound to the raw request body (no formatter, no buffering).
-- An action that keeps its own route or `Http*` attribute must match the contract, otherwise startup throws
-  `InvalidOperationException`. Other attributes (`[Authorize]`, filters) still apply.
+- A controller may repeat what the contract says but may not contradict it (rule decided 2026-12-19). Startup throws
+  `ApiContractException` listing every mismatch (controller, action, interface member, contract value vs controller
+  value), and the analyzer bundled in this package reports the same at build time:
+
+  | Id | Mismatch |
+  | --- | --- |
+  | `TQKASP001` | controller `[Route]` not equal to the contract `[ApiRoute]` prefix (a contract without prefix allows no controller `[Route]`; a controller implementing several contracts can only keep a `[Route]` equal to all of them, so drop it) |
+  | `TQKASP002` | action `[Route]` / `[HttpGet("..")]` / `[AcceptVerbs(Route = ..)]` template, combined with the controller `[Route]`, not equal to the contract route |
+  | `TQKASP003` | `[HttpGet]`/`[HttpPost]`/.../`[AcceptVerbs]` declaring any method other than the contract method |
+  | `TQKASP004` | `[FromRoute]`/`[FromQuery]`/`[FromBody]`/`[FromHeader]`/`[FromForm]`/`[FromServices]` source different from the contract source (explicit `[ApiFrom*]` or inferred by `ApiBindingRules`) |
+  | `TQKASP005` | `Name` of `[FromQuery]`/`[FromRoute]`/`[FromHeader]` not equal to the contract name (case-insensitive) |
+  | `TQKASP006` | a 2xx `[ProducesResponseType]` other than `[ApiStatusCode]` (200 by default); non-2xx codes and the response type are not checked |
+
+  Templates compare case-insensitively without leading/trailing `/`; route tokens such as `[controller]` are not
+  expanded (they count as a mismatch). Parameters the contract ignores (`CancellationToken`) are not checked. Other
+  attributes (`[Authorize]`, filters) are untouched and still apply.
 - Implement contract methods as public methods (explicit interface implementations are not MVC actions).
-- Controllers that implement no contract are untouched.
+- Controllers that implement no contract are untouched (neither checked nor changed).
 
 ## Batch endpoint
 

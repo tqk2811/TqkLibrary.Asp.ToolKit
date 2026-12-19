@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+	<!-- Do not import ProjectBuildProperties.targets: it holds the package (nuspec/version) settings, and test projects are not packed. -->
+	<PropertyGroup>
+		<TargetFramework>net10.0</TargetFramework>
+		<LangVersion>12.0</LangVersion>
+		<Nullable>enable</Nullable>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<RootNamespace>TqkLibrary.Asp.ToolKit.Http.AspNetCore.Analyzers.Tests</RootNamespace>
+		<IsPackable>false</IsPackable>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<PackageReference Include="Microsoft.NET.Test.Sdk" />
+		<PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
+		<PackageReference Include="xunit" />
+		<PackageReference Include="xunit.runner.visualstudio" />
+		<PackageReference Include="coverlet.collector" />
+	</ItemGroup>
+
+	<!-- The analyzed sources compile against the real MVC and Contracts assemblies (trusted platform assemblies of this test host) -->
+	<ItemGroup>
+		<FrameworkReference Include="Microsoft.AspNetCore.App" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<ProjectReference Include="..\..\TqkLibrary.Asp.ToolKit.Contracts\TqkLibrary.Asp.ToolKit.Contracts.csproj" />
+		<ProjectReference Include="..\..\TqkLibrary.Asp.ToolKit.Http.AspNetCore.Analyzers\TqkLibrary.Asp.ToolKit.Http.AspNetCore.Analyzers.csproj" />
+	</ItemGroup>
+
+</Project>

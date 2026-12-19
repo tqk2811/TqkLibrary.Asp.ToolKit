@@ -32,10 +32,24 @@ public sealed class ProductController : ControllerBase, IProductApi
 - Contract giữ toàn bộ route (không cộng `[Route]` của controller), HTTP method, nguồn binding từng tham số và
   `[ApiStatusCode]` (thêm `ProducesResponseType` và trả đúng status; 204 thì bỏ body).
 - Tham số body kiểu `Stream` được gắn thẳng vào body request (không formatter, không buffer).
-- Action tự giữ route hoặc `Http*` thì phải khớp contract, không thì lúc khởi động ném `InvalidOperationException`.
-  Attribute khác (`[Authorize]`, filter) vẫn có tác dụng.
+- Controller được khai lặp lại đúng như contract nhưng không được khai khác (user chốt 2026-12-19). Lúc khởi động ném
+  `ApiContractException` liệt kê mọi chỗ lệch (controller, action, member của interface, giá trị contract và giá trị
+  controller); analyzer đi kèm gói này báo đúng các lỗi đó lúc build:
+
+  | Mã | Lệch |
+  | --- | --- |
+  | `TQKASP001` | `[Route]` của controller khác prefix `[ApiRoute]` của contract (contract không prefix thì không được có `[Route]` ở controller; controller cài nhiều contract chỉ giữ được `[Route]` bằng tất cả, nên bỏ đi) |
+  | `TQKASP002` | template của `[Route]` / `[HttpGet("..")]` / `[AcceptVerbs(Route = ..)]` trên action, cộng với `[Route]` của controller, khác route contract |
+  | `TQKASP003` | `[HttpGet]`/`[HttpPost]`/.../`[AcceptVerbs]` khai method nào khác method của contract |
+  | `TQKASP004` | nguồn `[FromRoute]`/`[FromQuery]`/`[FromBody]`/`[FromHeader]`/`[FromForm]`/`[FromServices]` khác nguồn của contract (`[ApiFrom*]` tường minh hoặc suy bởi `ApiBindingRules`) |
+  | `TQKASP005` | `Name` của `[FromQuery]`/`[FromRoute]`/`[FromHeader]` khác tên của contract (không phân biệt hoa thường) |
+  | `TQKASP006` | `[ProducesResponseType]` 2xx khác `[ApiStatusCode]` (mặc định 200); mã không phải 2xx và kiểu response không kiểm |
+
+  Template so không phân biệt hoa thường, bỏ `/` đầu cuối; token route như `[controller]` không được thay (tính là lệch).
+  Tham số contract bỏ qua (`CancellationToken`) không kiểm. Attribute khác (`[Authorize]`, filter) không đụng tới và vẫn
+  có tác dụng.
 - Cài method contract bằng method public (cài tường minh `IFoo.Bar` không phải action MVC).
-- Controller không cài contract nào thì giữ nguyên.
+- Controller không cài contract nào thì giữ nguyên (không kiểm, không sửa).
 
 ## Endpoint batch
 
