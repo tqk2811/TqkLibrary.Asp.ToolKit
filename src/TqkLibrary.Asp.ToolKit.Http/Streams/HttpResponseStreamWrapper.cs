@@ -16,4 +16,4 @@ namespace TqkLibrary.Asp.ToolKit.Http.Streams
 
         public override long Length => _httpResponseMessage?.Content?.Headers?.ContentLength ?? base.Length;
     }
-}
+}
