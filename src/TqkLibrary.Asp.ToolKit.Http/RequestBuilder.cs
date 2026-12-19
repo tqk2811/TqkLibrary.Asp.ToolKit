@@ -251,8 +251,8 @@ sec-ch-ua-form-factors:
 
         /// <summary>
         /// Exports this request as a <see cref="BatchRequestPart"/> without sending it: method, path relative to
-        /// <see cref="HttpClient.BaseAddress"/> (query included), headers and the body. A body not set with
-        /// <see cref="WithJsonBody(object)"/> (stream, file, form) makes it a stream item
+        /// <see cref="HttpClient.BaseAddress"/> (query included), headers and the body. A streamed body (any content that is not
+        /// a buffered <see cref="ByteArrayContent"/>: <see cref="StreamContent"/>, multipart...) makes it a stream item
         /// (<see cref="BatchRequestPart.IsStreamBody"/>), which a batch moves to its end.
         /// The client bearer token is not copied: the batch request itself carries it.
         /// </summary>
@@ -285,7 +285,8 @@ sec-ch-ua-form-factors:
                     ? new StringContent(_jsonBody, Encoding.UTF8, "application/json")
                     : _httpContent,
                 DisposeContent = _jsonBody is not null || _httpContentDispose,
-                IsStreamBody = _jsonBody is null && _httpContent is not null,
+                // Buffered bodies (form-urlencoded, string, bytes) keep their position like JSON; only real streams move to the end.
+                IsStreamBody = _jsonBody is null && _httpContent is not null && _httpContent is not ByteArrayContent,
             };
         }
 

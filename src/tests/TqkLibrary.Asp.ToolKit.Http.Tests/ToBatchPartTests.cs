@@ -39,6 +39,13 @@ namespace TqkLibrary.Asp.ToolKit.Http.Tests
         }
 
         [Fact]
+        public void BufferedBodies_KeepTheirPosition()
+        {
+            Assert.False(_api.CreateRequest().WithUrlPost("api/login", new FormUrlEncodedContent([new("a", "b")])).ToBatchPart("1").IsStreamBody);
+            Assert.False(_api.CreateRequest().WithUrlPost("api/text", new StringContent("x")).ToBatchPart("2").IsStreamBody);
+        }
+
+        [Fact]
         public void AbsoluteUriUnderBaseAddress_BecomesRelative()
             => Assert.Equal("api/x?y=1", _api.CreateRequest().WithUrlGet("http://localhost/api/x?y=1").ToBatchPart("1").PathAndQuery);
 

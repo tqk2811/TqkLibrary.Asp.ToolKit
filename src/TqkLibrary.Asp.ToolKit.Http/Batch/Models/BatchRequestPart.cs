@@ -21,7 +21,7 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch.Models
         /// <summary>Whether sending the batch disposes <see cref="Content"/>.</summary>
         public bool DisposeContent { get; init; } = true;
 
-        /// <summary>True when <see cref="Content"/> is not JSON (stream, file, form): a stream upload item.</summary>
+        /// <summary>True when <see cref="Content"/> is streamed (not JSON and not a buffered <see cref="ByteArrayContent"/> such as form-urlencoded or string): a stream upload item.</summary>
         public bool IsStreamBody { get; init; }
     }
 }

@@ -8,8 +8,11 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch
         /// <summary>The untyped item (id, status, headers such as Content-Type).</summary>
         public BatchItemHandle Item { get; }
 
+        /// <summary>Discards the item without reading it; see <see cref="BatchItemHandle.Skip"/>.</summary>
+        public void Skip() => Item.Skip();
+
         /// <summary>
-        /// Opens the body, bound to the batch connection: read it to end or dispose it (discarding the rest) before
+        /// Opens the body, bound to the batch connection: read it to end, dispose it (discarding the rest) or call <see cref="Skip"/> before
         /// reading later items. Can be opened once.
         /// </summary>
         /// <exception cref="InvalidOperationException">An earlier stream item is still open, or this stream was already opened.</exception>

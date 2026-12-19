@@ -53,12 +53,20 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch
             {
                 if (_next >= _order.Count) throw new InvalidOperationException($"Batch item '{target.Id}' is not part of this batch response.");
                 if (_openStream is not null && !_openStream.IsStreamFinished)
-                    throw new InvalidOperationException(
-                        $"Batch item '{target.Id}' cannot be read while stream item '{_openStream.Id}' is open: read it to end or dispose it first.");
+                {
+                    // Skipped while current and never opened: discard its body now.
+                    if (_openStream.IsSkipped && _openStream.TryTakeUnopenedStream(out Stream? unopened))
+                        await unopened.DisposeAsync().ConfigureAwait(false);
+                    else
+                        throw new InvalidOperationException(
+                            $"Batch item '{target.Id}' cannot be read while stream item '{_openStream.Id}' is open: read it to end, dispose it, or call Skip() on it first.");
+                    if (_openStream is not null && !_openStream.IsStreamFinished) continue;
+                }
+                if (_next >= _order.Count) continue;
                 BatchItemHandle next = _order[_next];
-                if (next.IsStreamDownload && !ReferenceEquals(next, target))
+                if (next.IsStreamDownload && !next.IsSkipped && !ReferenceEquals(next, target))
                     throw new InvalidOperationException(
-                        $"Batch item '{target.Id}' comes after stream item '{next.Id}' on the wire: open stream item '{next.Id}' and read it to end or dispose it first.");
+                        $"Batch item '{target.Id}' comes after stream item '{next.Id}' on the wire: open stream item '{next.Id}' and read it to end, dispose it, or call Skip() on it first.");
                 await ReadNextAsync(cancellationToken).ConfigureAwait(false);
             }
         }
@@ -96,6 +104,21 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch
                     .Where(x => !x.Key.StartsWith("Content-", StringComparison.OrdinalIgnoreCase)).ToList();
                 string? contentType = head.GetHeader("Content-Type");
 
+                if (handle.IsStreamDownload && handle.IsSkipped && status >= 200 && status <= 299)
+                {
+                    // Skipped before it was reached: discard the body without buffering it.
+                    await section.Body.CopyToAsync(Stream.Null, cancellationToken).ConfigureAwait(false);
+                    handle.Complete(new BatchResponsePart
+                    {
+                        Id = handle.Id,
+                        StatusCode = status,
+                        ReasonPhrase = reason,
+                        Headers = headers,
+                        ContentType = contentType,
+                    }, RequestId);
+                    handle.MarkStreamFinished();
+                    return;
+                }
                 if (handle.IsStreamDownload && status >= 200 && status <= 299)
                 {
                     _openStream = handle;

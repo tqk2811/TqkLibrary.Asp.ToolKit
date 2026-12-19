@@ -20,6 +20,7 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch
         string? _batchRequestId;
         Exception? _failure;
         Stream? _stream;
+        bool _streamOpened;
 
         internal BatchItemHandle(BatchBuilder builder, BatchRequestPart part, JsonSerializerOptions jsonOptions)
         {
@@ -122,6 +123,34 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch
 
         internal void MarkStreamFinished() => IsStreamFinished = true;
 
+        /// <summary>True after <see cref="Skip"/>.</summary>
+        public bool IsSkipped { get; private set; }
+
+        /// <summary>
+        /// Discards this item: its body is drained without being opened when the reader reaches it (or right away
+        /// when it is the current stream item), so later items can be read. Can be called before or after sending.
+        /// Reading the result or opening the stream afterwards throws. An already opened stream is discarded by
+        /// disposing it instead.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">The stream of this item was already opened.</exception>
+        public void Skip()
+        {
+            if (_streamOpened) throw new InvalidOperationException($"The stream of batch item '{Id}' is already open: dispose it to discard the rest.");
+            IsSkipped = true;
+        }
+
+        internal bool TryTakeUnopenedStream([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out Stream? stream)
+        {
+            stream = _streamOpened ? null : _stream;
+            _stream = null;
+            return stream is not null;
+        }
+
+        void ThrowIfSkipped()
+        {
+            if (IsSkipped) throw new InvalidOperationException($"Batch item '{Id}' was skipped.");
+        }
+
         internal void Fail(Exception exception)
         {
             _failure ??= exception;
@@ -131,6 +160,7 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch
 
         internal Stream TakeStream()
         {
+            ThrowIfSkipped();
             ThrowIfFailedOrMissing();
             if (Response!.StatusCode < 200 || Response.StatusCode > 299 || _stream is null)
             {
@@ -139,6 +169,7 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch
             }
             Stream stream = _stream;
             _stream = null;
+            _streamOpened = true;
             return stream ?? throw new InvalidOperationException($"The stream of batch item '{Id}' was already opened.");
         }
 
@@ -196,6 +227,7 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch
 
         ApiResponse<T> ReadResponse<T>(bool allowEmpty)
         {
+            ThrowIfSkipped();
             ThrowIfFailedOrMissing();
             ThrowIfError();
             BatchResponsePart response = Response!;

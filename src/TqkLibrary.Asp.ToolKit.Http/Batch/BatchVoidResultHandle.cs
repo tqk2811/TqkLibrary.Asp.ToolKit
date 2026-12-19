@@ -14,6 +14,9 @@ namespace TqkLibrary.Asp.ToolKit.Http.Batch
         /// <summary>The untyped item (id, raw response).</summary>
         public BatchItemHandle Item { get; }
 
+        /// <summary>Discards the item without reading it; see <see cref="BatchItemHandle.Skip"/>.</summary>
+        public void Skip() => Item.Skip();
+
         /// <summary>Throws when the item failed (same rules as <see cref="BatchResultHandle{T}.GetResult"/>).</summary>
         public void GetResult()
         {

@@ -83,7 +83,7 @@ namespace TqkLibrary.Asp.ToolKit.Http.Tests
 
             Stream stream = await file.OpenAsync();
             InvalidOperationException open = await Assert.ThrowsAsync<InvalidOperationException>(() => file2.OpenAsync());
-            Assert.Contains("read it to end or dispose it first", open.Message);
+            Assert.Contains("read it to end, dispose it, or call Skip()", open.Message);
             using (StreamReader reader = new(stream)) Assert.Equal(100_000, (await reader.ReadToEndAsync()).Length);
 
             Assert.Equal(50_000, await upload.GetResultAsync());
@@ -103,6 +103,46 @@ namespace TqkLibrary.Asp.ToolKit.Http.Tests
             (await file.OpenAsync()).Dispose();
             using StreamReader reader = new(await file2.OpenAsync());
             Assert.Equal("second", await reader.ReadToEndAsync());
+        }
+
+        [Fact]
+        public async Task Skip_BeforeSend_DrainsWithoutOpening()
+        {
+            (TestApi api, _) = Create();
+            BatchBuilder batch = api.Batch();
+            BatchStreamHandle file = batch.Add(api.CreateRequest().WithUrlGet("api/file")).AsStream();
+            BatchStreamHandle file2 = batch.Add(api.CreateRequest().WithUrlGet("api/file2")).AsStream();
+            file.Skip();
+            await using BatchResult result = await batch.SendAsync();
+            using StreamReader reader = new(await file2.OpenAsync());
+            Assert.Equal("second", await reader.ReadToEndAsync());
+            Assert.True(file.Item.IsSkipped);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => file.OpenAsync());
+        }
+
+        [Fact]
+        public async Task Skip_CurrentStream_DrainsSoLaterItemsCanBeRead()
+        {
+            (TestApi api, _) = Create();
+            BatchBuilder batch = api.Batch();
+            BatchStreamHandle file = batch.Add(api.CreateRequest().WithUrlGet("api/file")).AsStream();
+            BatchStreamHandle file2 = batch.Add(api.CreateRequest().WithUrlGet("api/file2")).AsStream();
+            await using BatchResult result = await batch.SendAsync();
+            await Assert.ThrowsAsync<InvalidOperationException>(() => file2.OpenAsync()); // strict: file not consumed yet
+            file.Skip();
+            using StreamReader reader = new(await file2.OpenAsync());
+            Assert.Equal("second", await reader.ReadToEndAsync());
+        }
+
+        [Fact]
+        public async Task Skip_AfterOpen_Throws()
+        {
+            (TestApi api, _) = Create();
+            BatchBuilder batch = api.Batch();
+            BatchStreamHandle file = batch.Add(api.CreateRequest().WithUrlGet("api/file")).AsStream();
+            await using BatchResult result = await batch.SendAsync();
+            await using Stream stream = await file.OpenAsync();
+            Assert.Throws<InvalidOperationException>(() => file.Skip());
         }
 
         [Fact]
