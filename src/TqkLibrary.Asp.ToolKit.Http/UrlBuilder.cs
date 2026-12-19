@@ -208,7 +208,7 @@ namespace TqkLibrary.Asp.ToolKit.Http
             return false;
         }
 
-        static string? FormatValue(object? value)
+        internal static string? FormatValue(object? value)
         {
             switch (value)
             {
