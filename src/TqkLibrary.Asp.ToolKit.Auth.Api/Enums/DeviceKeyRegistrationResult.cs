@@ -1,6 +1,6 @@
 namespace TqkLibrary.Asp.ToolKit.Auth.Api.Enums
 {
-    /// <summary>Outcome of <see cref="DeviceKeyRegistrar.RegisterAsync"/>.</summary>
+    /// <summary>Outcome of <see cref="DeviceKeyRegistrar.RegisterAsync(System.Security.Claims.ClaimsPrincipal, string, string, CancellationToken)"/>.</summary>
     public enum DeviceKeyRegistrationResult
     {
         /// <summary>The key was stored on the session (suggested HTTP answer: 200).</summary>

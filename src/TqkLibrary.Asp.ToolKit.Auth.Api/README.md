@@ -317,6 +317,64 @@ app.MapGet("/auth/me", (ClaimsPrincipal user, IOptions<ApiAuthOptions> api) =>
  The account settings page that changes
 `DeviceBindingMode` must call `InvalidateUser(userId)` afterwards.
 
+### Multiple schemes (since 2.1.0)
+
+One API process can authenticate several kinds of session, each stored in its own table, for example users (default
+scheme) and admins (scheme `Admin`). Single-scheme apps need no change: the non-keyed registrations work as before.
+
+```csharp
+builder.Services.AddTqkApiAuth(o => { /* global options */ });
+builder.Services.AddScoped<ISessionAccessSource, UserSessionSource>();          // default scheme (non-keyed)
+builder.Services.AddScoped<IDeviceKeyStore, UserDeviceKeyStore>();              // optional, DBSC of users
+builder.Services.AddKeyedScoped<IDeviceKeyStore, AdminDeviceKeyStore>("Admin"); // optional, DBSC of admins
+builder.Services.AddTqkSlidingSessionPolicy("Admin", new SessionLifetimes(TimeSpan.FromHours(8)),
+    maxSessionLifetime: TimeSpan.FromDays(1));                                  // optional, own lifetimes
+
+builder.Services.AddAuthentication(SessionTokenDefaults.AuthenticationScheme)
+    .AddTqkSessionToken()
+    .AddTqkSessionToken<AdminSessionSource>("Admin", o => o.OnValidated = context =>
+    {
+        context.Identity.AddClaim(new Claim(ClaimTypes.Role, "Admin"));
+        return Task.CompletedTask;
+    });
+builder.Services.AddAuthorization(o => o.AddPolicy("Admin", p => p
+    .AddAuthenticationSchemes("Admin").RequireAuthenticatedUser().RequireRole("Admin")));
+
+// Admin sign-in: compute the expiry with the admin policy.
+app.MapPost("/admin/login", ([FromKeyedServices("Admin")] SlidingSessionPolicy policy) => { /* ... */ });
+app.MapGet("/admin/me", (ClaimsPrincipal user) => user.Identity!.Name).RequireAuthorization("Admin");
+```
+
+- `AddTqkSessionToken<TSource>(scheme)` registers `TSource` as the scoped `ISessionAccessSource` keyed by the scheme
+  name. The handler resolves the source keyed by its scheme name first and falls back to the non-keyed one. A token is
+  looked up only in its scheme's source, so a user token is rejected by the `Admin` scheme and the other way round.
+- `SessionAccessCache` and the touch throttle are partitioned by scheme: the same session id or user id in two tables
+  never shares an entry. Invalidate with the scheme overloads `InvalidateSession(scheme, sessionId)`,
+  `InvalidateUser(scheme, userId)`, `InvalidateAll(scheme)`. The overloads without a scheme still work and invalidate the
+  id in EVERY scheme (`InvalidateAll()` drops everything).
+- Lifetimes: `ApiAuthOptions.SessionLifetimes` / `MaxSessionLifetime` are the default. `AddTqkSlidingSessionPolicy(scheme, ...)`
+  registers a `SlidingSessionPolicy` keyed by the scheme with other lifetimes; it is validated against the global options
+  (the lifetimes must stay longer than `SessionTouchInterval`). You can also register your own keyed `SlidingSessionPolicy`
+  subclass. Touch interval, cache lifetime, claim types and the DBSC registration window stay global. The keyed policy is
+  validated when the host starts, so an invalid combination fails the start, not the first request.
+- Custom scheme name: `SessionAccessCache.GetAsync(sessionId, load)` (without a scheme) is pinned to the default scheme
+  `SessionTokenDefaults.AuthenticationScheme`. An app that registered its scheme under another name must call
+  `GetAsync(scheme, sessionId, load)` with that name, otherwise it fills entries the handler of its scheme never reads.
+- Extra claims per scheme: `SessionTokenAuthenticationOptions.OnValidated` runs after the token is accepted, on every
+  authenticated request, and may add claims to `context.Identity` (an `IClaimsTransformation` also works but runs for
+  every scheme).
+- DBSC: `DeviceKeyRegistrar` stores the key for the scheme that authenticated the caller (the identity's
+  `AuthenticationType`), through the `IDeviceKeyStore` keyed by that scheme. The non-keyed store is used only for a scheme
+  that also uses the non-keyed `ISessionAccessSource`; a scheme with a keyed source but no keyed store throws, so a token of
+  one scheme never writes into another scheme's table (when the container cannot tell whether a scheme has a keyed
+  source, only the default scheme may use the non-keyed store). `RegisterAsync(user, jwk, alg)` takes the FIRST session
+  token identity of the principal: when a principal carries identities of two schemes (both authenticated in one
+  policy) use `RegisterForSchemeAsync(user, scheme, jwk, alg)` to name the scheme.
+- `SessionRejection.AuthenticationScheme` names the scheme that rejected the token; a challenge ignores the rejection of
+  another scheme.
+- Auth.Web needs no change: each web host (user site, admin site) is its own process with its own Auth.Web configuration,
+  and the API tells the tokens apart by the scheme of the endpoint.
+
 ### Cleanup job
 
 Revoked and expired sessions stay in the table until the app deletes them. Run a background job (for example once

@@ -314,6 +314,60 @@ app.MapGet("/auth/me", (ClaimsPrincipal user, IOptions<ApiAuthOptions> api) =>
  Trang cài đặt tài khoản đổi `DeviceBindingMode` phải gọi
 `InvalidateUser(userId)` sau khi ghi.
 
+### Nhiều scheme (từ 2.1.0)
+
+Một process API có thể xác thực nhiều loại phiên, mỗi loại lưu ở bảng riêng, ví dụ người dùng (scheme mặc định) và quản
+trị (scheme `Admin`). App chỉ có một scheme không cần sửa gì: các đăng ký không keyed vẫn chạy như cũ.
+
+```csharp
+builder.Services.AddTqkApiAuth(o => { /* tuỳ chọn chung */ });
+builder.Services.AddScoped<ISessionAccessSource, UserSessionSource>();          // scheme mặc định (không keyed)
+builder.Services.AddScoped<IDeviceKeyStore, UserDeviceKeyStore>();              // tuỳ chọn, DBSC của user
+builder.Services.AddKeyedScoped<IDeviceKeyStore, AdminDeviceKeyStore>("Admin"); // tuỳ chọn, DBSC của admin
+builder.Services.AddTqkSlidingSessionPolicy("Admin", new SessionLifetimes(TimeSpan.FromHours(8)),
+    maxSessionLifetime: TimeSpan.FromDays(1));                                  // tuỳ chọn, thời hạn riêng
+
+builder.Services.AddAuthentication(SessionTokenDefaults.AuthenticationScheme)
+    .AddTqkSessionToken()
+    .AddTqkSessionToken<AdminSessionSource>("Admin", o => o.OnValidated = context =>
+    {
+        context.Identity.AddClaim(new Claim(ClaimTypes.Role, "Admin"));
+        return Task.CompletedTask;
+    });
+builder.Services.AddAuthorization(o => o.AddPolicy("Admin", p => p
+    .AddAuthenticationSchemes("Admin").RequireAuthenticatedUser().RequireRole("Admin")));
+
+// Đăng nhập admin: tính hạn bằng policy của admin.
+app.MapPost("/admin/login", ([FromKeyedServices("Admin")] SlidingSessionPolicy policy) => { /* ... */ });
+app.MapGet("/admin/me", (ClaimsPrincipal user) => user.Identity!.Name).RequireAuthorization("Admin");
+```
+
+- `AddTqkSessionToken<TSource>(scheme)` đăng ký `TSource` làm `ISessionAccessSource` scoped, keyed theo tên scheme.
+  Handler lấy source keyed theo tên scheme của nó trước, không có thì dùng source không keyed. Token chỉ được tra trong
+  source của scheme đó, nên token user bị scheme `Admin` từ chối và ngược lại.
+- `SessionAccessCache` và throttle ghi hạn được chia theo scheme: cùng session id hay user id ở hai bảng không bao giờ dùng
+  chung một mục. Huỷ cache bằng overload có scheme `InvalidateSession(scheme, sessionId)`, `InvalidateUser(scheme, userId)`,
+  `InvalidateAll(scheme)`. Overload không có scheme vẫn chạy và huỷ id đó ở MỌI scheme (`InvalidateAll()` xoá hết).
+- Thời hạn: `ApiAuthOptions.SessionLifetimes` / `MaxSessionLifetime` là mặc định. `AddTqkSlidingSessionPolicy(scheme, ...)`
+  đăng ký một `SlidingSessionPolicy` keyed theo scheme với thời hạn khác; nó được kiểm cùng tuỳ chọn chung (thời hạn phải
+  dài hơn `SessionTouchInterval`). Cũng có thể tự đăng ký lớp con `SlidingSessionPolicy` keyed. Chu kỳ ghi hạn, thời gian
+  cache, loại claim và cửa sổ đăng ký DBSC vẫn dùng chung. Policy keyed được kiểm khi host khởi động, nên cấu hình sai làm
+  host không khởi động được thay vì lỗi ở request đầu tiên.
+- Tên scheme tuỳ chỉnh: `SessionAccessCache.GetAsync(sessionId, load)` (không có scheme) gắn cứng với scheme mặc định
+  `SessionTokenDefaults.AuthenticationScheme`. App đăng ký scheme dưới tên khác phải gọi `GetAsync(scheme, sessionId, load)`
+  với đúng tên đó, nếu không sẽ nạp vào các entry mà handler của scheme mình không bao giờ đọc.
+- Thêm claim theo scheme: `SessionTokenAuthenticationOptions.OnValidated` chạy sau khi token hợp lệ, ở mọi request đã xác
+  thực, và được thêm claim vào `context.Identity` (`IClaimsTransformation` cũng được nhưng chạy cho mọi scheme).
+- DBSC: `DeviceKeyRegistrar` lưu khoá cho đúng scheme đã xác thực người gọi (`AuthenticationType` của identity), qua
+  `IDeviceKeyStore` keyed theo scheme đó. Store không keyed chỉ dùng cho scheme cũng dùng `ISessionAccessSource` không
+  keyed; scheme có source keyed mà thiếu store keyed thì ném lỗi, nên token của scheme này không bao giờ ghi vào bảng của
+  scheme khác. `RegisterAsync(user, jwk, alg)` lấy identity session token ĐẦU TIÊN của principal: khi một principal mang identity của hai scheme (cùng
+  được xác thực trong một policy) hãy dùng `RegisterForSchemeAsync(user, scheme, jwk, alg)` để chỉ rõ scheme. Khi container không
+  cho biết scheme có source keyed hay không thì chỉ scheme mặc định được dùng store không keyed.
+- `SessionRejection.AuthenticationScheme` cho biết scheme nào đã từ chối token; challenge bỏ qua rejection của scheme khác.
+- Auth.Web không cần sửa: mỗi web host (site user, site admin) là một process với cấu hình Auth.Web riêng, còn API phân
+  biệt token theo scheme của endpoint.
+
 ### Job dọn dẹp
 
 Phiên đã thu hồi và đã hết hạn nằm lại trong bảng tới khi app xoá. Chạy một job nền (vd mỗi ngày một lần) xoá các

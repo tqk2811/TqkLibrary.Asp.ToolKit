@@ -13,5 +13,12 @@ namespace TqkLibrary.Asp.ToolKit.Auth.Api
         /// (<c>SessionBearerHandler</c>) relies on it to tell an ended session from a business 401.
         /// </summary>
         public Func<SessionTokenChallengeContext, Task>? OnChallenge { get; set; }
+
+        /// <summary>
+        /// Optional hook run after the token was accepted, before the ticket is issued: add scheme-specific claims to
+        /// <see cref="SessionTokenValidatedContext.Identity"/> (for example a role for an admin scheme). Runs on every
+        /// authenticated request. An <c>IClaimsTransformation</c> also works but runs for every scheme.
+        /// </summary>
+        public Func<SessionTokenValidatedContext, Task>? OnValidated { get; set; }
     }
 }

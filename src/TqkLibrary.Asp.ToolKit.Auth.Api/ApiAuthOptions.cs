@@ -76,6 +76,15 @@ namespace TqkLibrary.Asp.ToolKit.Auth.Api
 
         private static readonly TimeSpan MaxLifetimeLimit = TimeSpan.FromDays(3650);
 
+        /// <summary>A copy with other session lifetimes (per-scheme <see cref="SlidingSessionPolicy"/>).</summary>
+        internal ApiAuthOptions WithLifetimes(SessionLifetimes sessionLifetimes, TimeSpan? maxSessionLifetime)
+        {
+            var copy = (ApiAuthOptions)MemberwiseClone();
+            copy.SessionLifetimes = sessionLifetimes;
+            copy.MaxSessionLifetime = maxSessionLifetime;
+            return copy;
+        }
+
         /// <summary>Throws when the options are not usable.</summary>
         public void Validate()
         {

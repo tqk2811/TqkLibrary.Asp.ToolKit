@@ -87,6 +87,9 @@ jobs:
           if ($releases.Count -eq 0) { Write-Host 'Nothing to release: every version is already on nuget.org.' }
           $releases | Set-Content releases.txt
           "count=$($releases.Count)" >> $env:GITHUB_OUTPUT
+          # The last native command (git rev-parse of a missing tag) leaves $LASTEXITCODE = 1, which pwsh would
+          # return as the step exit code.
+          exit 0
 
       # NuGet Trusted Publishing: needs a trusted publishing policy on nuget.org (owner tqk2811,
       # repo TqkLibrary.Asp.ToolKit, workflow release.yml). 'user' is the nuget.org profile name, not an email.
@@ -113,5 +116,5 @@ jobs:
             git tag $tag $env:GITHUB_SHA
             if ($LASTEXITCODE -ne 0) { exit 1 }
             git push origin "refs/tags/$tag"
-            if ($LASTEXITCODE -ne 0) { Write-Error "Pushed $path but could not push tag $tag: push it by hand on $env:GITHUB_SHA"; exit 1 }
+            if ($LASTEXITCODE -ne 0) { Write-Error "Pushed $path but could not push tag ${tag}: push it by hand on $env:GITHUB_SHA"; exit 1 }
           }
