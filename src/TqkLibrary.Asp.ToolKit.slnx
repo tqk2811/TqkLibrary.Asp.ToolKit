@@ -10,8 +10,13 @@
   <Project Path="TqkLibrary.Asp.ToolKit.Auth.Api/TqkLibrary.Asp.ToolKit.Auth.Api.csproj" />
   <Project Path="TqkLibrary.Asp.ToolKit.Auth.Web/TqkLibrary.Asp.ToolKit.Auth.Web.csproj" />
   <Project Path="TqkLibrary.Asp.ToolKit.Queue/TqkLibrary.Asp.ToolKit.Queue.csproj" />
+  <Project Path="TqkLibrary.Asp.ToolKit.Mcp/TqkLibrary.Asp.ToolKit.Mcp.csproj" />
+  <Folder Name="/samples/">
+    <Project Path="samples/TqkLibrary.Asp.ToolKit.Mcp.Sample/TqkLibrary.Asp.ToolKit.Mcp.Sample.csproj" />
+  </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/TqkLibrary.Asp.ToolKit.Queue.Tests/TqkLibrary.Asp.ToolKit.Queue.Tests.csproj" />
+    <Project Path="tests/TqkLibrary.Asp.ToolKit.Mcp.Tests/TqkLibrary.Asp.ToolKit.Mcp.Tests.csproj" />
     <Project Path="tests/TqkLibrary.Asp.ToolKit.Auth.Api.Tests/TqkLibrary.Asp.ToolKit.Auth.Api.Tests.csproj" />
     <Project Path="tests/TqkLibrary.Asp.ToolKit.Auth.Web.Tests/TqkLibrary.Asp.ToolKit.Auth.Web.Tests.csproj" />
     <Project Path="tests/TqkLibrary.Asp.ToolKit.Caching.Tests/TqkLibrary.Asp.ToolKit.Caching.Tests.csproj" />

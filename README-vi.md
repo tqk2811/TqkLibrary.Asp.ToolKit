@@ -20,6 +20,7 @@ Bản tiếng Anh ngắn gọn: [README.md](README.md). Tài liệu này giải 
 dotnet add package TqkLibrary.Asp.ToolKit.Caching
 dotnet add package TqkLibrary.Asp.ToolKit.Auth.Web
 dotnet add package TqkLibrary.Asp.ToolKit.Auth.Api
+dotnet add package TqkLibrary.Asp.ToolKit.Mcp
 dotnet add package TqkLibrary.Asp.ToolKit.Queue
 ```
 
@@ -27,6 +28,7 @@ dotnet add package TqkLibrary.Asp.ToolKit.Queue
 |---|---|---|
 | `TqkLibrary.Asp.ToolKit.Auth.Web` | Web front end (MVC/Razor) đăng nhập qua một API riêng | Giữ session token của API trong cookie đã mã hoá, tự gắn bearer, dựng lại user hiện tại cho UI |
 | `TqkLibrary.Asp.ToolKit.Auth.Api` | API sở hữu phiên đăng nhập | Session token mờ không xoay vòng, kiểm phiên mỗi request (có cache ngắn), hạn trượt ghi có giới hạn tần suất |
+| [`TqkLibrary.Asp.ToolKit.Mcp`](src/TqkLibrary.Asp.ToolKit.Mcp/README-vi.md) | App có MCP server | Mỗi token chỉ thấy và chỉ gọi được những tool app cho phép |
 | `TqkLibrary.Asp.ToolKit.Caching` | Web hoặc API (hoặc cả hai) | Cache `stale-while-refresh` theo nhóm (group), vô hiệu hoá theo group, kênh vô hiệu hoá giữa hai process qua HTTP |
 | `TqkLibrary.Asp.ToolKit.Queue` | Bất kỳ host nào cần xếp hàng việc nền | Hàng đợi điều phối trong process: chính sách cho chạy (trần song song), chia lượt công bằng theo khoá, vé await kết quả |
 
