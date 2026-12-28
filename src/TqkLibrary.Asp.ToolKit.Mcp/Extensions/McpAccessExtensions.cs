@@ -29,6 +29,19 @@ namespace TqkLibrary.Asp.ToolKit.Mcp.Extensions
         }
 
         /// <summary>
+        /// Optional: runs the token check of <see cref="MapTqkMcp"/> here instead of in the endpoint, so that the middleware
+        /// after it sees the token's claims on <see cref="Microsoft.AspNetCore.Http.HttpContext.User"/>. Place it after
+        /// <c>UseRouting</c> and before <c>UseRateLimiter</c>; before <c>UseRouting</c> it does nothing. A refused request
+        /// ends here and never reaches that middleware. Other endpoints pass untouched.
+        /// </summary>
+        public static IApplicationBuilder UseTqkMcpAccess(this IApplicationBuilder app)
+        {
+            ArgumentNullException.ThrowIfNull(app);
+            var gate = GetGate(app.ApplicationServices, nameof(UseTqkMcpAccess));
+            return app.Use(next => context => gate.CheckEarlyAsync(context, next));
+        }
+
+        /// <summary>
         /// Maps the MCP endpoint behind the token check; use it instead of <c>MapMcp</c>. The app's own authentication
         /// fallback policy do not apply to it, and an MCP token opens nothing but this endpoint. Throws when a tool
         /// carries <c>[Authorize]</c>; adding <c>RequireAuthorization</c> to the endpoint is an error too.
@@ -37,9 +50,7 @@ namespace TqkLibrary.Asp.ToolKit.Mcp.Extensions
             [StringSyntax("Route")] string pattern = "/mcp")
         {
             ArgumentNullException.ThrowIfNull(endpoints);
-            var gate = endpoints.ServiceProvider.GetService<McpAccessGate>()
-                ?? throw new InvalidOperationException(
-                    $"Call AddMcpServer().{nameof(WithTqkAccess)}<TProvider>() before {nameof(MapTqkMcp)}.");
+            var gate = GetGate(endpoints.ServiceProvider, nameof(MapTqkMcp));
 
             gate.ThrowIfToolsUseAuthorize();
 
@@ -58,8 +69,14 @@ namespace TqkLibrary.Asp.ToolKit.Mcp.Extensions
                         $"RequireAuthorization is not supported on {nameof(MapTqkMcp)}; decide in {nameof(IMcpAccessProvider)}.");
                 // The gate authenticates; a fallback policy of the app would reject every MCP request before it.
                 endpoint.Metadata.Add(new AllowAnonymousAttribute());
+                endpoint.Metadata.Add(new McpAccessEndpointMetadata());
             });
             return mcp;
         }
+
+        private static McpAccessGate GetGate(IServiceProvider services, string caller)
+            => services.GetService<McpAccessGate>()
+                ?? throw new InvalidOperationException(
+                    $"Call AddMcpServer().{nameof(WithTqkAccess)}<TProvider>() before {caller}.");
     }
 }

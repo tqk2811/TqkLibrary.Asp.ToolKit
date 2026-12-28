@@ -13,11 +13,13 @@ namespace TqkLibrary.Asp.ToolKit.Mcp
 {
     /// <summary>
     /// Runs in front of the MCP endpoint (singleton): reads the token, asks the app, then lets the request through with
-    /// the answer attached to <see cref="HttpContext.User"/>, or ends it with 401/503.
+    /// the answer attached to <see cref="HttpContext.User"/>, or ends it with 401/503. The check runs in the endpoint, or
+    /// earlier in the middleware of <c>UseTqkMcpAccess</c>; the provider is asked once either way.
     /// </summary>
     internal sealed class McpAccessGate
     {
         private const string BearerPrefix = "Bearer ";
+        private static readonly object CheckedKey = new();
 
         private readonly IOptions<McpServerOptions> _serverOptions;
         private readonly ILogger<McpAccessGate> _logger;
@@ -41,13 +43,43 @@ namespace TqkLibrary.Asp.ToolKit.Mcp
                     $"Remove [Authorize] from these MCP tools and decide in {nameof(IMcpAccessProvider)}: {string.Join(", ", names)}.");
         }
 
+        /// <summary>The middleware: checks a request that routing sent to an endpoint of <c>MapTqkMcp</c>, ignores others.</summary>
+        public async Task CheckEarlyAsync(HttpContext context, RequestDelegate next)
+        {
+            var endpoint = context.GetEndpoint();
+            if (endpoint?.Metadata.GetMetadata<McpAccessEndpointMetadata>() is not null)
+            {
+                if (await CheckAsync(context) is not { } access)
+                    return;
+                context.Items[CheckedKey] = new CheckedAccess(endpoint, access);
+                SetUser(context, access);
+            }
+            await next(context);
+        }
+
+        /// <summary>The endpoint itself.</summary>
         public async Task InvokeAsync(HttpContext context, RequestDelegate next)
+        {
+            // Removed: the answer is good for one run of one endpoint, not for a re-execution of the pipeline.
+            context.Items.Remove(CheckedKey, out var value);
+            var access = value is CheckedAccess done && ReferenceEquals(done.Endpoint, context.GetEndpoint())
+                ? done.Access
+                : await CheckAsync(context);
+            if (access is null)
+                return;
+            // Also after the early check: the app's authentication may have replaced or extended the user since.
+            SetUser(context, access);
+            await next(context);
+        }
+
+        /// <summary>Null when the request was refused; the response is set then.</summary>
+        private async Task<McpAccessResult?> CheckAsync(HttpContext context)
         {
             var token = ReadToken(context.Request);
             if (token is null)
             {
                 Reject(context);
-                return;
+                return null;
             }
 
             McpAccessResult access;
@@ -62,20 +94,21 @@ namespace TqkLibrary.Asp.ToolKit.Mcp
                 // Not 401: the token may be fine, and clients drop their token on 401.
                 _logger.LogError(ex, "The MCP access provider failed; the request is refused.");
                 context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
-                return;
+                return null;
             }
 
             if (access.Error is not null)
             {
                 _logger.LogInformation("MCP token refused: {Error}", access.Error);
                 Reject(context);
-                return;
+                return null;
             }
-
-            // Replaces any user set by the app's own authentication: a cookie or API session must not mix with the token.
-            context.User = new ClaimsPrincipal(new McpAccessIdentity(access.Claims, access.ToolNames));
-            await next(context);
+            return access;
         }
+
+        /// <summary>Replaces any user set by the app's own authentication: a cookie or API session must not mix with the token.</summary>
+        private static void SetUser(HttpContext context, McpAccessResult access)
+            => context.User = new ClaimsPrincipal(new McpAccessIdentity(access.Claims, access.ToolNames));
 
         private McpServerTool[] GetTools() => _serverOptions.Value.ToolCollection?.ToArray() ?? [];
 
@@ -94,5 +127,7 @@ namespace TqkLibrary.Asp.ToolKit.Mcp
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;
             context.Response.Headers[HeaderNames.WWWAuthenticate] = "Bearer";
         }
+
+        private sealed record CheckedAccess(Endpoint Endpoint, McpAccessResult Access);
     }
 }
