@@ -255,7 +255,7 @@ namespace TqkLibrary.Asp.ToolKit.Mcp.Tests
             return app;
         }
 
-        private static async Task<McpClient> ConnectAsync(WebApplication app, string token)
+        internal static async Task<McpClient> ConnectAsync(WebApplication app, string token)
         {
             var transport = new HttpClientTransport(new HttpClientTransportOptions
             {
@@ -266,7 +266,7 @@ namespace TqkLibrary.Asp.ToolKit.Mcp.Tests
             return await McpClient.CreateAsync(transport);
         }
 
-        private static async Task<HttpResponseMessage> PostListAsync(WebApplication app, string? authorization)
+        internal static async Task<HttpResponseMessage> PostListAsync(WebApplication app, string? authorization, CancellationToken cancellationToken = default)
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, "/mcp")
             {
@@ -276,7 +276,7 @@ namespace TqkLibrary.Asp.ToolKit.Mcp.Tests
             request.Headers.Accept.ParseAdd("text/event-stream");
             if (authorization is not null)
                 request.Headers.TryAddWithoutValidation("Authorization", authorization);
-            return await app.GetTestClient().SendAsync(request);
+            return await app.GetTestClient().SendAsync(request, cancellationToken);
         }
 
         public sealed class ProviderState
@@ -300,7 +300,7 @@ namespace TqkLibrary.Asp.ToolKit.Mcp.Tests
             [McpServerTool(Name = "secured"), Authorize] public static string Secured() => "ok";
         }
 
-        private sealed class TestProvider(ProviderState state) : IMcpAccessProvider
+        internal sealed class TestProvider(ProviderState state) : IMcpAccessProvider
         {
             public ValueTask<McpAccessResult> GetAccessAsync(McpAccessRequest request, CancellationToken cancellationToken)
             {
