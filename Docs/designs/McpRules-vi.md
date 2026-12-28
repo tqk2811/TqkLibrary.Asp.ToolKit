@@ -22,6 +22,17 @@ Nơi DUY NHẤT ghi luật đã chốt về phân quyền tool MCP theo token; d
 | Không đăng ký authentication scheme | Scheme duy nhất trong app tự thành scheme mặc định, khi đó token MCP có thể mở API thường | [McpAccessExtensions](../../src/TqkLibrary.Asp.ToolKit.Mcp/Extensions/McpAccessExtensions.cs) |
 | Tool gắn `[Authorize]` hoặc endpoint gắn `RequireAuthorization` thì báo lỗi | Attribute đó làm hỏng `tools/list` của mọi token; policy trên endpoint thì bị tắt âm thầm | [McpAccessExtensions](../../src/TqkLibrary.Asp.ToolKit.Mcp/Extensions/McpAccessExtensions.cs) |
 
+## Middleware và events (đều không bắt buộc)
+
+| Luật | Lý do | Code |
+|---|---|---|
+| `UseTqkMcpAccess` kiểm token trước rate limiter, chỉ với endpoint của `MapTqkMcp`; không gọi nó thì mọi thứ như cũ (user chốt 2026-12-28) | App chia rate limit theo token, mà endpoint kiểm token sau rate limiter | [McpAccessGate](../../src/TqkLibrary.Asp.ToolKit.Mcp/McpAccessGate.cs) |
+| Endpoint dùng lại câu trả lời của middleware một lần, đúng endpoint đó, và luôn dựng lại `HttpContext.User` từ câu trả lời (user chốt 2026-12-28) | Provider chỉ bị hỏi một lần; authentication chạy ở giữa có thể đã thay hoặc thêm identity | như trên |
+| `IMcpAccessEvents.OnTokenRejectedAsync` được đổi status, header, body của lần từ chối token; không gọi khi provider lỗi 503 (user chốt 2026-12-28) | App cần `resource_metadata`, `invalid_token`, thân JSON hoặc 403 | như trên |
+| `IMcpAccessEvents.OnToolRefusedAsync` gọi đúng một lần cho mỗi `tools/call` bị từ chối, kể cả tên không tồn tại (user chốt 2026-12-28) | App phải ghi audit mọi lượt gọi, mà lượt bị từ chối không tới filter của app | [McpToolAccessFilterSetup](../../src/TqkLibrary.Asp.ToolKit.Mcp/McpToolAccessFilterSetup.cs) |
+| Events ném exception thì chỉ ghi log: không mở quyền, không đổi lỗi client nhận; client tự huỷ thì không ghi log lỗi (user chốt 2026-12-28) | Lỗi audit không được thành lỗ hổng | hai file trên |
+| Ở stateful, `OnToolRefusedAsync` chạy trong scope do thư viện tạo | SDK chạy message filter với service gốc của app, scope của request chỉ mở sau đó | [McpToolAccessFilterSetup](../../src/TqkLibrary.Asp.ToolKit.Mcp/McpToolAccessFilterSetup.cs) |
+
 ## Câu hỏi còn mở
 
 - Chuyển các app đang tự viết MCP sang gói này: chưa làm, mỗi app một nhánh.

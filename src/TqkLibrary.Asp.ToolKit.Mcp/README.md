@@ -45,7 +45,7 @@ Tools read the caller from a `ClaimsPrincipal` parameter or `HttpContext.User`. 
 
 | Case | Client gets |
 |---|---|
-| No `Authorization: Bearer` header, or `Deny(error)` | 401; `error` goes to the log only |
+| No `Authorization: Bearer` header, or `Deny(error)` | 401 with `WWW-Authenticate: Bearer`; `error` goes to the log only. The app can [change this answer](#refused-tokens-and-refused-calls) |
 | The provider throws or returns null | 503, logged as an error |
 | Tool not in the allowed list | Hidden from `tools/list`; calling it gives the same "Unknown tool" error as a missing tool |
 | Endpoint mapped with `MapMcp` by mistake | No tool is listed or callable |
@@ -55,6 +55,53 @@ Tools read the caller from a `ClaimsPrincipal` parameter or `HttpContext.User`. 
 - `tools/list` responses are marked `cacheScope: private`, because the list belongs to one token.
 - The app's authentication schemes and fallback policy do not apply to the endpoint, and an MCP token opens nothing else. `RequireAuthorization` on the endpoint throws.
 - In stateful mode `Allow` must include a `ClaimTypes.NameIdentifier` claim, otherwise the SDK answers 403.
+
+## Rate limiting per token
+
+The token is checked inside the endpoint, so middleware such as `UseRateLimiter` does not see its claims. Add `UseTqkMcpAccess` to check it earlier:
+
+```csharp
+app.UseRouting();
+app.UseTqkMcpAccess();   // optional; HttpContext.User now holds the token's claims
+app.UseRateLimiter();
+app.MapTqkMcp("/mcp");
+```
+
+- It only acts on endpoints of `MapTqkMcp`, and the provider is still asked once per request. Placed before `UseRouting` it does nothing.
+- If authentication middleware in between changes `HttpContext.User`, the endpoint puts the token's user back.
+- A refused token ends the request here, before the rate limiter. To limit guessing by IP, add that limit in front of `UseTqkMcpAccess`.
+
+## Refused tokens and refused calls
+
+Optional: implement `IMcpAccessEvents` and register it with `WithTqkAccessEvents`. It is scoped, so it takes its services from the constructor. Both methods have an empty default.
+
+```csharp
+public sealed class AppAccessEvents(IAuditService audit) : IMcpAccessEvents
+{
+    // Status 401 and "WWW-Authenticate: Bearer" are already set. error is null when no token was sent.
+    public ValueTask OnTokenRejectedAsync(HttpContext context, string? error, CancellationToken ct)
+    {
+        context.Response.Headers.WWWAuthenticate = error is null
+            ? "Bearer resource_metadata=\"https://example.com/.well-known/oauth-protected-resource\""
+            : "Bearer error=\"invalid_token\"";
+        return ValueTask.CompletedTask;
+    }
+
+    // Once per refused tools/call, before the client gets "Unknown tool".
+    public async ValueTask OnToolRefusedAsync(McpToolRefusal refusal, CancellationToken ct)
+        => await audit.WriteRefusedAsync(refusal.User, refusal.ToolName, refusal.Arguments?.ToJsonString(), refusal.IsRegistered, ct);
+}
+```
+
+```csharp
+.WithTqkAccess<AppAccessProvider>()
+.WithTqkAccessEvents<AppAccessEvents>();
+```
+
+- `IsRegistered` tells a forbidden tool (true) from an unknown name (false). Tools served by a custom handler count as false.
+- An exception is logged; the client gets the same answer as without the events. The events cannot grant access.
+- The provider failure (503) does not call `OnTokenRejectedAsync`.
+- In stateful mode `OnToolRefusedAsync` gets its own scope, not the one of the HTTP request. The request is still reachable through `IHttpContextAccessor`, unless `PerSessionExecutionContext` is on.
 
 ## Limits
 

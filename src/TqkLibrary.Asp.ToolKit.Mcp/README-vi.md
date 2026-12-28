@@ -45,7 +45,7 @@ Tool đọc người gọi qua tham số `ClaimsPrincipal` hoặc `HttpContext.U
 
 | Trường hợp | Client nhận |
 |---|---|
-| Thiếu header `Authorization: Bearer`, hoặc app trả `Deny(error)` | 401; `error` chỉ ghi vào log |
+| Thiếu header `Authorization: Bearer`, hoặc app trả `Deny(error)` | 401 kèm `WWW-Authenticate: Bearer`; `error` chỉ ghi vào log. App [đổi được câu trả lời này](#token-bị-từ-chối-và-lượt-gọi-bị-từ-chối) |
 | Provider ném exception hoặc trả null | 503, ghi log lỗi |
 | Tool không nằm trong danh sách được phép | Ẩn khỏi `tools/list`; gọi thẳng thì nhận lỗi "Unknown tool" giống hệt tool không tồn tại |
 | Lỡ dùng `MapMcp` thay cho `MapTqkMcp` | Không thấy và không gọi được tool nào |
@@ -55,6 +55,53 @@ Tool đọc người gọi qua tham số `ClaimsPrincipal` hoặc `HttpContext.U
 - Kết quả `tools/list` được đánh dấu `cacheScope: private`, vì danh sách là của riêng một token.
 - Scheme xác thực và fallback policy của app không áp lên endpoint này, và token MCP không mở được endpoint nào khác. Gắn `RequireAuthorization` lên endpoint thì báo lỗi.
 - Ở chế độ stateful, `Allow` phải có claim `ClaimTypes.NameIdentifier`, thiếu thì SDK trả 403.
+
+## Rate limit theo token
+
+Token được kiểm bên trong endpoint, nên middleware như `UseRateLimiter` không thấy claim của token. Thêm `UseTqkMcpAccess` để kiểm sớm hơn:
+
+```csharp
+app.UseRouting();
+app.UseTqkMcpAccess();   // không bắt buộc; từ đây HttpContext.User chứa claim của token
+app.UseRateLimiter();
+app.MapTqkMcp("/mcp");
+```
+
+- Chỉ tác động lên endpoint của `MapTqkMcp`, và provider vẫn chỉ bị hỏi một lần mỗi request. Đặt trước `UseRouting` thì không có tác dụng.
+- Middleware xác thực chạy ở giữa có đổi `HttpContext.User` thì endpoint đặt lại user của token.
+- Token bị từ chối thì request dừng ngay tại đây, trước rate limiter. Muốn chặn dò token theo IP thì đặt giới hạn đó trước `UseTqkMcpAccess`.
+
+## Token bị từ chối và lượt gọi bị từ chối
+
+Không bắt buộc: viết lớp `IMcpAccessEvents` rồi đăng ký bằng `WithTqkAccessEvents`. Lớp này là scoped nên lấy service qua constructor. Cả hai hàm đều có sẵn bản mặc định rỗng.
+
+```csharp
+public sealed class AppAccessEvents(IAuditService audit) : IMcpAccessEvents
+{
+    // Đã đặt sẵn 401 và "WWW-Authenticate: Bearer". error là null khi request không gửi token.
+    public ValueTask OnTokenRejectedAsync(HttpContext context, string? error, CancellationToken ct)
+    {
+        context.Response.Headers.WWWAuthenticate = error is null
+            ? "Bearer resource_metadata=\"https://example.com/.well-known/oauth-protected-resource\""
+            : "Bearer error=\"invalid_token\"";
+        return ValueTask.CompletedTask;
+    }
+
+    // Một lần cho mỗi tools/call bị từ chối, trước khi client nhận "Unknown tool".
+    public async ValueTask OnToolRefusedAsync(McpToolRefusal refusal, CancellationToken ct)
+        => await audit.WriteRefusedAsync(refusal.User, refusal.ToolName, refusal.Arguments?.ToJsonString(), refusal.IsRegistered, ct);
+}
+```
+
+```csharp
+.WithTqkAccess<AppAccessProvider>()
+.WithTqkAccessEvents<AppAccessEvents>();
+```
+
+- `IsRegistered` phân biệt tool bị cấm (true) với tên không tồn tại (false). Tool do handler riêng của app phục vụ tính là false.
+- Hàm ném exception thì thư viện ghi log; client vẫn nhận đúng câu trả lời như khi không có events. Events không cấp quyền được.
+- Provider lỗi (503) thì không gọi `OnTokenRejectedAsync`.
+- Ở chế độ stateful, `OnToolRefusedAsync` chạy trong scope riêng, không phải scope của request HTTP. Vẫn lấy được request qua `IHttpContextAccessor`, trừ khi bật `PerSessionExecutionContext`.
 
 ## Giới hạn
 
