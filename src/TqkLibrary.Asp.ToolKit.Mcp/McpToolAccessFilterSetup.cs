@@ -90,11 +90,15 @@ namespace TqkLibrary.Asp.ToolKit.Mcp
             }
         }
 
+        /// <summary>The name is client input: cut it and drop control characters, so that it cannot flood or forge log lines.</summary>
+        private static string? ForLog(string? toolName)
+            => toolName is null ? null : string.Concat(toolName.Take(128).Select(c => char.IsControl(c) || c is '\u2028' or '\u2029' ? '?' : c));
+
         /// <summary>Tells the events, then gives the error for the client; the same one whatever the events do.</summary>
         private async Task<McpProtocolException> RefuseAsync(MessageContext context, string? toolName, Func<JsonNode?> readArguments,
             CancellationToken cancellationToken)
         {
-            _logger.LogInformation("MCP tool call refused: {Tool} is not allowed for this token.", toolName);
+            _logger.LogInformation("MCP tool call refused: {Tool} is not allowed for this token.", ForLog(toolName));
             try
             {
                 // Always an own scope: the services seen here are the request's or the root ones, depending on the session mode.

@@ -237,17 +237,20 @@ namespace TqkLibrary.Asp.ToolKit.Mcp.Tests
         public async Task Call_with_a_duplicate_key_is_refused_and_reported(string parameters)
         {
             await using var app = await StartAsync();
-            using var request = new HttpRequestMessage(HttpMethod.Post, "/mcp")
-            {
-                Content = new StringContent($$"""{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{parameters}}}""",
-                    System.Text.Encoding.UTF8, "application/json"),
-            };
-            request.Headers.TryAddWithoutValidation("Authorization", "Bearer reader");
-            request.Headers.TryAddWithoutValidation("Accept", "application/json, text/event-stream");
-            request.Headers.TryAddWithoutValidation("MCP-Protocol-Version", "2025-11-25");
-            using var response = await app.GetTestClient().SendAsync(request);
-            Assert.Contains("-32602", await response.Content.ReadAsStringAsync());
+            Assert.Contains("-32602", await CallRawAsync(app, parameters));
             Assert.Null(Assert.Single(Recorded(app).Refusals).ToolName);
+        }
+
+        [Fact]
+        public async Task Tool_name_of_the_client_cannot_flood_or_forge_the_log()
+        {
+            await using var app = await StartAsync();
+            var name = "x\r\nforged line" + new string('y', 5000);
+            Assert.Contains("-32602", await CallRawAsync(app, System.Text.Json.JsonSerializer.Serialize(new { name })));
+            var line = Assert.Single(Recorded(app).Lines, l => l.Contains("forged"));
+            Assert.DoesNotContain('\n', line);
+            Assert.InRange(line.Length, 1, 250);
+            Assert.Equal(name, Assert.Single(Recorded(app).Refusals).ToolName);
         }
 
         [Fact]
@@ -447,6 +450,21 @@ namespace TqkLibrary.Asp.ToolKit.Mcp.Tests
                         _ => new FixedWindowRateLimiterOptions { PermitLimit = 1, Window = TimeSpan.FromHours(1) }));
             });
 
+        /// <summary>A call as a hostile client would send it: the SDK client refuses to.</summary>
+        private static async Task<string> CallRawAsync(WebApplication app, string parameters)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/mcp")
+            {
+                Content = new StringContent($$"""{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{parameters}}}""",
+                    System.Text.Encoding.UTF8, "application/json"),
+            };
+            request.Headers.TryAddWithoutValidation("Authorization", "Bearer reader");
+            request.Headers.TryAddWithoutValidation("Accept", "application/json, text/event-stream");
+            request.Headers.TryAddWithoutValidation("MCP-Protocol-Version", "2025-11-25");
+            using var response = await app.GetTestClient().SendAsync(request);
+            return await response.Content.ReadAsStringAsync();
+        }
+
         private static async Task<HttpStatusCode> PostAsync(WebApplication app, string token)
         {
             using var response = await PostListAsync(app, "Bearer " + token);
@@ -468,10 +486,12 @@ namespace TqkLibrary.Asp.ToolKit.Mcp.Tests
             public ILogger CreateLogger(string categoryName)
                 => categoryName.StartsWith("TqkLibrary.") ? this : Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
             public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-            public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Error;
+            public ConcurrentQueue<string> Lines { get; } = new();
+            public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Information;
             public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
             {
-                if (IsEnabled(logLevel) && exception?.Message != "store is down")
+                Lines.Enqueue(formatter(state, exception));
+                if (logLevel >= LogLevel.Error && exception?.Message != "store is down")
                     Errors.Enqueue(exception);
             }
             public void Dispose() { }
