@@ -231,6 +231,63 @@ namespace TqkLibrary.Asp.ToolKit.Mcp.Tests
             Assert.Empty(Recorded(app).Errors);
         }
 
+        [Theory]
+        [InlineData("""{"name":"read","name":"write"}""")]
+        [InlineData("""{"name":"read","arguments":{},"arguments":{}}""")]
+        public async Task Call_with_a_duplicate_key_is_refused_and_reported(string parameters)
+        {
+            await using var app = await StartAsync();
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/mcp")
+            {
+                Content = new StringContent($$"""{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{parameters}}}""",
+                    System.Text.Encoding.UTF8, "application/json"),
+            };
+            request.Headers.TryAddWithoutValidation("Authorization", "Bearer reader");
+            request.Headers.TryAddWithoutValidation("Accept", "application/json, text/event-stream");
+            request.Headers.TryAddWithoutValidation("MCP-Protocol-Version", "2025-11-25");
+            using var response = await app.GetTestClient().SendAsync(request);
+            Assert.Contains("-32602", await response.Content.ReadAsStringAsync());
+            Assert.Null(Assert.Single(Recorded(app).Refusals).ToolName);
+        }
+
+        [Fact]
+        public async Task Refusal_event_never_comes_from_the_root_services()
+        {
+            await using var app = await StartAsync(stateful: true,
+                services: s => s.PostConfigure<ModelContextProtocol.Server.McpServerOptions>(o => o.ScopeRequests = false));
+            await using var client = await ConnectAsync(app, "reader");
+            await Assert.ThrowsAsync<McpProtocolException>(async () => await client.CallToolAsync("write"));
+            Assert.Single(Recorded(app).Refusals);
+            Assert.Empty(Recorded(app).Errors);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task Token_user_is_gone_after_the_middleware(bool fails)
+        {
+            ClaimsPrincipal? before = null, during = null, after = null;
+            await using var app = await StartAsync(pipeline: a => a.Use(async (HttpContext context, RequestDelegate next) =>
+            {
+                before = context.User;
+                try
+                {
+                    await next(context);
+                }
+                catch (InvalidOperationException)
+                {
+                }
+                after = context.User;
+            }).UseTqkMcpAccess().Use((HttpContext context, RequestDelegate next) =>
+            {
+                during = context.User;
+                return fails ? throw new InvalidOperationException("later middleware failed") : next(context);
+            }));
+            await PostAsync(app, "reader");
+            Assert.Equal("reader", during!.FindFirstValue(ClaimTypes.NameIdentifier));
+            Assert.Same(before, after);
+        }
+
         [Fact]
         public async Task Call_renamed_by_an_app_filter_is_reported_once_with_the_name_actually_run()
         {

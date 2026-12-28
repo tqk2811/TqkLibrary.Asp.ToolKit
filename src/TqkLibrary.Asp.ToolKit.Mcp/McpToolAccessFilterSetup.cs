@@ -57,11 +57,9 @@ namespace TqkLibrary.Asp.ToolKit.Mcp
             {
                 if (context.JsonRpcMessage is JsonRpcRequest { Method: RequestMethods.ToolsCall } request)
                 {
-                    var toolName = ReadToolName(request);
-                    // The SDK opens the scope of a request after the message filters; until then a session has the root services.
+                    var (toolName, arguments) = ReadCall(request);
                     if (!McpAccessIdentity.IsAllowed(context.User, toolName))
-                        throw await RefuseAsync(context, toolName, (request.Params as JsonObject)?["arguments"],
-                            context.Server.ServerOptions.ScopeRequests, cancellationToken);
+                        throw await RefuseAsync(context, toolName, () => arguments, cancellationToken);
                 }
                 await next(context, cancellationToken);
             };
@@ -72,30 +70,41 @@ namespace TqkLibrary.Asp.ToolKit.Mcp
             {
                 if (!McpAccessIdentity.IsAllowed(request.User, request.Params?.Name))
                     throw await RefuseAsync(request, request.Params?.Name,
-                        request.Params?.Arguments is { } arguments ? JsonSerializer.SerializeToNode(arguments) : null,
-                        false, cancellationToken);
+                        () => request.Params?.Arguments is { } arguments ? JsonSerializer.SerializeToNode(arguments) : null,
+                        cancellationToken);
                 return await next(request, cancellationToken);
             };
 
-        private static string? ReadToolName(JsonRpcRequest request)
-            => request.Params is JsonObject parameters && parameters["name"] is JsonValue value && value.TryGetValue(out string? name)
-                ? name
-                : null;
+        private static (string? ToolName, JsonNode? Arguments) ReadCall(JsonRpcRequest request)
+        {
+            try
+            {
+                return request.Params is JsonObject parameters
+                    ? (parameters["name"] is JsonValue value && value.TryGetValue(out string? name) ? name : null, parameters["arguments"])
+                    : default;
+            }
+            catch (ArgumentException)
+            {
+                // A duplicate key: no name, so the call is refused and reported like any other.
+                return default;
+            }
+        }
 
         /// <summary>Tells the events, then gives the error for the client; the same one whatever the events do.</summary>
-        private async Task<McpProtocolException> RefuseAsync(MessageContext context, string? toolName, JsonNode? arguments, bool newScope,
+        private async Task<McpProtocolException> RefuseAsync(MessageContext context, string? toolName, Func<JsonNode?> readArguments,
             CancellationToken cancellationToken)
         {
             _logger.LogInformation("MCP tool call refused: {Tool} is not allowed for this token.", toolName);
             try
             {
-                await using var scope = newScope ? context.Services?.CreateAsyncScope() : null;
-                if ((scope?.ServiceProvider ?? context.Services)?.GetService<IMcpAccessEvents>() is { } events)
+                // Always an own scope: the services seen here are the request's or the root ones, depending on the session mode.
+                await using var scope = context.Services?.CreateAsyncScope();
+                if (scope?.ServiceProvider.GetService<IMcpAccessEvents>() is { } events)
                 {
                     var isRegistered = toolName is not null
                         && context.Server.ServerOptions.ToolCollection?.TryGetPrimitive(toolName, out _) == true;
                     await events.OnToolRefusedAsync(
-                        new McpToolRefusal(context.User, toolName, arguments, isRegistered), cancellationToken);
+                        new McpToolRefusal(context.User, toolName, readArguments(), isRegistered), cancellationToken);
                 }
             }
             catch (Exception ex)

@@ -67,8 +67,9 @@ app.UseRateLimiter();
 app.MapTqkMcp("/mcp");
 ```
 
+- When the app uses `UseCors`, place it after that too, or preflight requests get 401.
 - It only acts on endpoints of `MapTqkMcp`, and the provider is still asked once per request. Placed before `UseRouting` it does nothing.
-- If authentication middleware in between changes `HttpContext.User`, the endpoint puts the token's user back.
+- If authentication middleware in between changes `HttpContext.User`, the endpoint puts the token's user back. After the request the middleware restores the user it found, so an error page does not run as the token.
 - A refused token ends the request here, before the rate limiter. To limit guessing by IP, add that limit in front of `UseTqkMcpAccess`.
 
 ## Refused tokens and refused calls
@@ -87,9 +88,9 @@ public sealed class AppAccessEvents(IAuditService audit) : IMcpAccessEvents
         return ValueTask.CompletedTask;
     }
 
-    // Once per refused tools/call, before the client gets "Unknown tool".
+    // Once per refused tools/call, before the client gets "Unknown tool". Not ct: a caller could leave early to avoid the audit.
     public async ValueTask OnToolRefusedAsync(McpToolRefusal refusal, CancellationToken ct)
-        => await audit.WriteRefusedAsync(refusal.User, refusal.ToolName, refusal.Arguments?.ToJsonString(), refusal.IsRegistered, ct);
+        => await audit.WriteRefusedAsync(refusal.User, refusal.ToolName, refusal.Arguments?.ToJsonString(), refusal.IsRegistered, CancellationToken.None);
 }
 ```
 
@@ -99,9 +100,10 @@ public sealed class AppAccessEvents(IAuditService audit) : IMcpAccessEvents
 ```
 
 - `IsRegistered` tells a forbidden tool (true) from an unknown name (false). Tools served by a custom handler count as false.
-- An exception is logged; the client gets the same answer as without the events. The events cannot grant access.
+- Malformed requests that the SDK rejects before any filter are not reported.
+- An exception is logged; the client gets the same answer as without the events, unless `OnTokenRejectedAsync` had already written a body. The events cannot grant access.
 - The provider failure (503) does not call `OnTokenRejectedAsync`.
-- In stateful mode `OnToolRefusedAsync` gets its own scope, not the one of the HTTP request. The request is still reachable through `IHttpContextAccessor`, unless `PerSessionExecutionContext` is on.
+- `OnToolRefusedAsync` gets its own scope, not the one of the HTTP request. The request is still reachable through `IHttpContextAccessor`, unless `PerSessionExecutionContext` is on.
 
 ## Limits
 

@@ -14,10 +14,10 @@ namespace TqkLibrary.Asp.ToolKit.Mcp.Models
             IsRegistered = isRegistered;
         }
 
-        /// <summary>The caller, with the claims given to <see cref="McpAccessResult.Allow"/>; null when the request did not come through <c>MapTqkMcp</c>.</summary>
+        /// <summary>The caller, with the claims given to <see cref="McpAccessResult.Allow"/>; not a token's user when the endpoint was mapped with <c>MapMcp</c> by mistake.</summary>
         public ClaimsPrincipal? User { get; }
 
-        /// <summary>The name the client asked for; null when it sent none. Unchecked client input.</summary>
+        /// <summary>The name the client asked for; null when it sent none or a malformed one. Unchecked client input.</summary>
         public string? ToolName { get; }
 
         /// <summary>The arguments as sent, not validated against the tool; null when there are none.</summary>

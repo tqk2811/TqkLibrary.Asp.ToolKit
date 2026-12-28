@@ -67,8 +67,9 @@ app.UseRateLimiter();
 app.MapTqkMcp("/mcp");
 ```
 
+- App có `UseCors` thì đặt sau cả nó, nếu không request preflight sẽ nhận 401.
 - Chỉ tác động lên endpoint của `MapTqkMcp`, và provider vẫn chỉ bị hỏi một lần mỗi request. Đặt trước `UseRouting` thì không có tác dụng.
-- Middleware xác thực chạy ở giữa có đổi `HttpContext.User` thì endpoint đặt lại user của token.
+- Middleware xác thực chạy ở giữa có đổi `HttpContext.User` thì endpoint đặt lại user của token. Xong request, middleware trả lại user ban đầu, nên trang lỗi không chạy dưới danh nghĩa token.
 - Token bị từ chối thì request dừng ngay tại đây, trước rate limiter. Muốn chặn dò token theo IP thì đặt giới hạn đó trước `UseTqkMcpAccess`.
 
 ## Token bị từ chối và lượt gọi bị từ chối
@@ -87,9 +88,9 @@ public sealed class AppAccessEvents(IAuditService audit) : IMcpAccessEvents
         return ValueTask.CompletedTask;
     }
 
-    // Một lần cho mỗi tools/call bị từ chối, trước khi client nhận "Unknown tool".
+    // Một lần cho mỗi tools/call bị từ chối, trước khi client nhận "Unknown tool". Không dùng ct: người gọi có thể ngắt sớm để né audit.
     public async ValueTask OnToolRefusedAsync(McpToolRefusal refusal, CancellationToken ct)
-        => await audit.WriteRefusedAsync(refusal.User, refusal.ToolName, refusal.Arguments?.ToJsonString(), refusal.IsRegistered, ct);
+        => await audit.WriteRefusedAsync(refusal.User, refusal.ToolName, refusal.Arguments?.ToJsonString(), refusal.IsRegistered, CancellationToken.None);
 }
 ```
 
@@ -99,9 +100,10 @@ public sealed class AppAccessEvents(IAuditService audit) : IMcpAccessEvents
 ```
 
 - `IsRegistered` phân biệt tool bị cấm (true) với tên không tồn tại (false). Tool do handler riêng của app phục vụ tính là false.
-- Hàm ném exception thì thư viện ghi log; client vẫn nhận đúng câu trả lời như khi không có events. Events không cấp quyền được.
+- Request sai định dạng bị SDK loại trước mọi filter thì không được báo.
+- Hàm ném exception thì thư viện ghi log; client vẫn nhận đúng câu trả lời như khi không có events, trừ khi `OnTokenRejectedAsync` đã ghi body. Events không cấp quyền được.
 - Provider lỗi (503) thì không gọi `OnTokenRejectedAsync`.
-- Ở chế độ stateful, `OnToolRefusedAsync` chạy trong scope riêng, không phải scope của request HTTP. Vẫn lấy được request qua `IHttpContextAccessor`, trừ khi bật `PerSessionExecutionContext`.
+- `OnToolRefusedAsync` chạy trong scope riêng, không phải scope của request HTTP. Vẫn lấy được request qua `IHttpContextAccessor`, trừ khi bật `PerSessionExecutionContext`.
 
 ## Giới hạn
 

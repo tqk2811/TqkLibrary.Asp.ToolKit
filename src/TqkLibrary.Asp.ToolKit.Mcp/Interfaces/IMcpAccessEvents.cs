@@ -6,7 +6,8 @@ namespace TqkLibrary.Asp.ToolKit.Mcp.Interfaces
     /// <summary>
     /// Optional: lets the app shape the answer to a refused token and record refused tool calls. Register it with
     /// <c>WithTqkAccessEvents</c>; it is scoped, so take what it needs from the constructor. Neither method can grant
-    /// access. An exception is logged and the client gets the same answer as without the events.
+    /// access. An exception is logged and the client gets the same answer as without the events, except for a body that
+    /// <see cref="OnTokenRejectedAsync"/> already wrote.
     /// </summary>
     public interface IMcpAccessEvents
     {
@@ -24,8 +25,14 @@ namespace TqkLibrary.Asp.ToolKit.Mcp.Interfaces
             => ValueTask.CompletedTask;
 
         /// <summary>
-        /// Called once per refused <c>tools/call</c>, before the "Unknown tool" error is returned; the client waits for it.
+        /// Called once per <c>tools/call</c> that this package refuses, before the "Unknown tool" error is returned; the
+        /// client waits for it. Malformed requests that the SDK rejects earlier are not reported. Runs in its own scope.
         /// </summary>
+        /// <param name="refusal">The refused call.</param>
+        /// <param name="cancellationToken">
+        /// Cancelled when the client leaves or cancels the call. Do not pass it to an audit write: a caller could then avoid
+        /// the audit by leaving early.
+        /// </param>
         ValueTask OnToolRefusedAsync(McpToolRefusal refusal, CancellationToken cancellationToken)
             => ValueTask.CompletedTask;
     }

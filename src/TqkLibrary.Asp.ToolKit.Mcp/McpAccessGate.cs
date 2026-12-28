@@ -51,8 +51,20 @@ namespace TqkLibrary.Asp.ToolKit.Mcp
             {
                 if (await CheckAsync(context) is not { } access)
                     return;
+                var user = context.User;
                 context.Items[CheckedKey] = new CheckedAccess(endpoint, access);
                 SetUser(context, access);
+                try
+                {
+                    await next(context);
+                }
+                finally
+                {
+                    // An error page re-executed by outer middleware must not run as the token's user.
+                    context.Items.Remove(CheckedKey);
+                    context.User = user;
+                }
+                return;
             }
             await next(context);
         }
