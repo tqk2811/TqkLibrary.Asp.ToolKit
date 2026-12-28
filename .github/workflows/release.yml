@@ -4,6 +4,7 @@ name: Release
 # its csproj, push to nuget.org only the versions nuget.org does not have yet (NuGet Trusted Publishing, OIDC, no API
 # key secret), and tag each published version as <Package>/vM.N.P, e.g. Auth.Web/v2.0.0.
 # To release a package: bump <VersionPrefix> in its csproj, merge to master, run this workflow.
+# Prerelease: also set <VersionSuffix> there (see README), e.g. 1.0.0-preview.1 -> tag Mcp/v1.0.0-preview.1.
 
 on:
   workflow_dispatch:
@@ -53,11 +54,11 @@ jobs:
           $prefix = 'TqkLibrary.Asp.ToolKit.'
           $releases = @()
           foreach ($n in Get-ChildItem artifacts -Filter *.nupkg) {
-            # <Id>.<M.N.P>.nupkg; the release build never has a prerelease suffix
-            if ($n.Name -notmatch '^(?<id>.+)\.(?<ver>\d+\.\d+\.\d+)\.nupkg$') {
+            # <Id>.<M.N.P>[-preview.N].nupkg; any other suffix (such as the -dev of a local build) is refused
+            if ($n.Name -notmatch '^(?<id>.+)\.(?<ver>(?<base>\d+\.\d+\.\d+)(?<pre>-(alpha|beta|preview|rc)\.\d+)?)\.nupkg$') {
               Write-Error "Unexpected package name $($n.Name)"; exit 1
             }
-            $id = $Matches.id; $ver = $Matches.ver
+            $id = $Matches.id; $ver = $Matches.ver; $base = [version]$Matches.base; $isPre = [bool]$Matches.pre
             if (-not $id.StartsWith($prefix)) { Write-Error "Package id $id does not start with $prefix"; exit 1 }
             $tag = "$($id.Substring($prefix.Length))/v$ver"
             $published = @()
@@ -78,7 +79,8 @@ jobs:
             if ($tagged) { Write-Error "$tag exists but $id $ver is not on nuget.org: bump <VersionPrefix> or delete the tag"; exit 1 }
             $highest = $published | Where-Object { $_ -notmatch '-' } |
               ForEach-Object { [version]$_ } | Sort-Object -Descending | Select-Object -First 1
-            if ($highest -and [version]$ver -lt $highest) {
+            # A prerelease of an already published M.N.P is lower than that M.N.P
+            if ($highest -and ($base -lt $highest -or ($isPre -and $base -eq $highest))) {
               Write-Error "$id $ver is lower than $highest already on nuget.org"; exit 1
             }
             $releases += "$($n.FullName)|$tag"

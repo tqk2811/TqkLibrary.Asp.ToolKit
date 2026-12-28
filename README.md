@@ -23,4 +23,6 @@ Each package has its own version, set by `<VersionPrefix>` in its csproj. To rel
 
 The workflow packs every package, pushes to nuget.org only the versions nuget.org does not have yet, and tags each published version as `<Package>/vM.N.P` (for example `Auth.Web/v2.0.0`). Packages whose version did not change are skipped. The new version must be higher than the highest version already on nuget.org. Any build other than the release workflow (`-p:TqkRelease=true`) produces `M.N.P-dev`.
 
+To release a prerelease, also add `<VersionSuffix Condition="'$(TqkRelease)' == 'true'">preview.1</VersionSuffix>` below `<VersionPrefix>`: the workflow publishes `M.N.P-preview.1` and tags it `<Package>/vM.N.P-preview.1`. The suffix must be `alpha.N`, `beta.N`, `preview.N` or `rc.N`. Increase N for the next prerelease; remove the line for the stable release.
+
 One-time setup on nuget.org (NuGet Trusted Publishing, no API key secret): in the account of `tqk2811`, add a trusted publishing policy with repository owner `tqk2811`, repository `TqkLibrary.Asp.ToolKit`, workflow file `release.yml`, and select the packages of this repository.

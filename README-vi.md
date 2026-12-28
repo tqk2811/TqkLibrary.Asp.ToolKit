@@ -449,4 +449,6 @@ Mỗi package có version riêng, đặt bằng `<VersionPrefix>` trong csproj c
 
 Workflow pack mọi package, chỉ push lên nuget.org những version nuget.org chưa có, rồi gắn tag `<Package>/vM.N.P` cho từng version vừa phát hành (vd `Auth.Web/v2.0.0`). Package không đổi version thì bỏ qua. Version mới phải lớn hơn version cao nhất đang có trên nuget.org. Mọi bản build khác ngoài workflow phát hành (`-p:TqkRelease=true`) đều ra `M.N.P-dev`.
 
+Muốn phát hành bản prerelease: thêm `<VersionSuffix Condition="'$(TqkRelease)' == 'true'">preview.1</VersionSuffix>` ngay dưới `<VersionPrefix>`; workflow phát hành `M.N.P-preview.1` và gắn tag `<Package>/vM.N.P-preview.1`. Hậu tố phải là `alpha.N`, `beta.N`, `preview.N` hoặc `rc.N`. Bản prerelease kế tiếp thì tăng N; phát hành bản chính thức thì xoá dòng này.
+
 Cấu hình một lần trên nuget.org (NuGet Trusted Publishing, không cần secret API key): vào tài khoản `tqk2811`, thêm trusted publishing policy với repository owner `tqk2811`, repository `TqkLibrary.Asp.ToolKit`, workflow file `release.yml`, chọn các package của repo này.
