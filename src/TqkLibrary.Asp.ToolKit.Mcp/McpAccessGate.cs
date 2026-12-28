@@ -53,7 +53,7 @@ namespace TqkLibrary.Asp.ToolKit.Mcp
                     return;
                 var user = context.User;
                 context.Items[CheckedKey] = new CheckedAccess(endpoint, access);
-                SetUser(context, access);
+                SetUser(context, access, access.ToolNames);
                 try
                 {
                     await next(context);
@@ -79,8 +79,10 @@ namespace TqkLibrary.Asp.ToolKit.Mcp
                 : await CheckAsync(context);
             if (access is null)
                 return;
+            if (await LoadToolNamesAsync(context, access) is not { } toolNames)
+                return;
             // Also after the early check: the app's authentication may have replaced or extended the user since.
-            SetUser(context, access);
+            SetUser(context, access, toolNames);
             await next(context);
         }
 
@@ -103,9 +105,7 @@ namespace TqkLibrary.Asp.ToolKit.Mcp
             }
             catch (Exception ex) when (!context.RequestAborted.IsCancellationRequested)
             {
-                // Not 401: the token may be fine, and clients drop their token on 401.
-                _logger.LogError(ex, "The MCP access provider failed; the request is refused.");
-                context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                Fail(context, ex);
                 return null;
             }
 
@@ -118,9 +118,32 @@ namespace TqkLibrary.Asp.ToolKit.Mcp
             return access;
         }
 
+        /// <summary>Null when the provider failed; the response is set then.</summary>
+        private async Task<IReadOnlySet<string>?> LoadToolNamesAsync(HttpContext context, McpAccessResult access)
+        {
+            if (access.LoadToolNames is not { } load)
+                return access.ToolNames;
+            try
+            {
+                return new HashSet<string>(await load(context.RequestAborted), StringComparer.Ordinal);
+            }
+            catch (Exception ex) when (!context.RequestAborted.IsCancellationRequested)
+            {
+                Fail(context, ex);
+                return null;
+            }
+        }
+
+        /// <summary>Not 401: the token may be fine, and clients drop their token on 401.</summary>
+        private void Fail(HttpContext context, Exception exception)
+        {
+            _logger.LogError(exception, "The MCP access provider failed; the request is refused.");
+            context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+        }
+
         /// <summary>Replaces any user set by the app's own authentication: a cookie or API session must not mix with the token.</summary>
-        private static void SetUser(HttpContext context, McpAccessResult access)
-            => context.User = new ClaimsPrincipal(new McpAccessIdentity(access.Claims, access.ToolNames));
+        private static void SetUser(HttpContext context, McpAccessResult access, IReadOnlySet<string> toolNames)
+            => context.User = new ClaimsPrincipal(new McpAccessIdentity(access.Claims, toolNames));
 
         private McpServerTool[] GetTools() => _serverOptions.Value.ToolCollection?.ToArray() ?? [];
 

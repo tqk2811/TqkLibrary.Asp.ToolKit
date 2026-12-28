@@ -14,7 +14,7 @@ namespace TqkLibrary.Asp.ToolKit.Mcp.Models
             IsRegistered = isRegistered;
         }
 
-        /// <summary>The caller, with the claims given to <see cref="McpAccessResult.Allow"/>; not a token's user when the endpoint was mapped with <c>MapMcp</c> by mistake.</summary>
+        /// <summary>The caller, with the claims given to <c>McpAccessResult.Allow</c>; not a token's user when the endpoint was mapped with <c>MapMcp</c> by mistake.</summary>
         public ClaimsPrincipal? User { get; }
 
         /// <summary>The name the client asked for; null when it sent none or a malformed one. Unchecked client input.</summary>

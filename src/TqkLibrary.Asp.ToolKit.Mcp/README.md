@@ -70,6 +70,7 @@ app.MapTqkMcp("/mcp");
 - When the app uses `UseCors`, place it after that too, or preflight requests get 401.
 - It only acts on endpoints of `MapTqkMcp`, and the provider is still asked once per request. Placed before `UseRouting` it does nothing.
 - If authentication middleware in between changes `HttpContext.User`, the endpoint puts the token's user back. After the request the middleware restores the user it found, so an error page does not run as the token.
+- The provider runs before the rate limiter then. When finding the tools is expensive, return `McpAccessResult.Allow(ct => ..., claims)`: the token is checked early, but the tools are loaded in the endpoint, so a request answered with 429 does not pay for them.
 - A refused token ends the request here, before the rate limiter. To limit guessing by IP, add that limit in front of `UseTqkMcpAccess`.
 
 ## Refused tokens and refused calls

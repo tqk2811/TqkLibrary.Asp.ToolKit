@@ -264,6 +264,41 @@ namespace TqkLibrary.Asp.ToolKit.Mcp.Tests
         [Theory]
         [InlineData(false)]
         [InlineData(true)]
+        public async Task Tools_loaded_late_are_loaded_once_and_not_for_a_limited_request(bool middleware)
+        {
+            var loads = 0;
+            await using var app = await StartAsync(services: s =>
+            {
+                AddLimiterPerToken(s);
+                s.AddScoped<IMcpAccessProvider>(_ => new LateProvider(() =>
+                {
+                    loads++;
+                    return ["read"];
+                }));
+            }, pipeline: a => { if (middleware) a.UseTqkMcpAccess().UseRateLimiter(); });
+            using (var response = await PostListAsync(app, "Bearer reader"))
+            {
+                var body = await response.Content.ReadAsStringAsync();
+                Assert.Contains("\"read\"", body);
+                Assert.DoesNotContain("\"write\"", body);
+            }
+            Assert.Equal(1, loads);
+            Assert.Equal(middleware ? HttpStatusCode.TooManyRequests : HttpStatusCode.OK, await PostAsync(app, "reader"));
+            Assert.Equal(middleware ? 1 : 2, loads);
+        }
+
+        [Fact]
+        public async Task Failure_while_loading_tools_late_gives_503()
+        {
+            await using var app = await StartAsync(services: s =>
+                s.AddScoped<IMcpAccessProvider>(_ => new LateProvider(() => throw new InvalidOperationException("no tools"))));
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, await PostAsync(app, "reader"));
+            Assert.Single(Recorded(app).Errors);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
         public async Task Token_user_is_gone_after_the_middleware(bool fails)
         {
             ClaimsPrincipal? before = null, during = null, after = null;
@@ -446,6 +481,12 @@ namespace TqkLibrary.Asp.ToolKit.Mcp.Tests
         {
             public Recorder Recorder { get; }
             public ScopedDependency(Recorder recorder) => Recorder = recorder;
+        }
+
+        private sealed class LateProvider(Func<IEnumerable<string>> load) : IMcpAccessProvider
+        {
+            public ValueTask<McpAccessResult> GetAccessAsync(McpAccessRequest request, CancellationToken cancellationToken)
+                => ValueTask.FromResult(McpAccessResult.Allow(_ => ValueTask.FromResult(load()), [new Claim(ClaimTypes.NameIdentifier, request.Token)]));
         }
 
         private sealed class NoEvents : IMcpAccessEvents;

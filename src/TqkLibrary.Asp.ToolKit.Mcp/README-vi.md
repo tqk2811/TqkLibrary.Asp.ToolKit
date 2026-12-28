@@ -70,6 +70,7 @@ app.MapTqkMcp("/mcp");
 - App có `UseCors` thì đặt sau cả nó, nếu không request preflight sẽ nhận 401.
 - Chỉ tác động lên endpoint của `MapTqkMcp`, và provider vẫn chỉ bị hỏi một lần mỗi request. Đặt trước `UseRouting` thì không có tác dụng.
 - Middleware xác thực chạy ở giữa có đổi `HttpContext.User` thì endpoint đặt lại user của token. Xong request, middleware trả lại user ban đầu, nên trang lỗi không chạy dưới danh nghĩa token.
+- Khi đó provider chạy trước rate limiter. Việc tìm danh sách tool tốn kém thì trả `McpAccessResult.Allow(ct => ..., claims)`: token vẫn được kiểm sớm, còn danh sách tool chỉ nạp ở endpoint, nên request bị 429 không tốn phần này.
 - Token bị từ chối thì request dừng ngay tại đây, trước rate limiter. Muốn chặn dò token theo IP thì đặt giới hạn đó trước `UseTqkMcpAccess`.
 
 ## Token bị từ chối và lượt gọi bị từ chối

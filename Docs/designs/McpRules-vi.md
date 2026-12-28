@@ -32,6 +32,7 @@ Nơi DUY NHẤT ghi luật đã chốt về phân quyền tool MCP theo token; d
 | `IMcpAccessEvents.OnToolRefusedAsync` gọi đúng một lần cho mỗi `tools/call` mà gói này từ chối, kể cả tên không tồn tại; request sai định dạng bị SDK loại trước filter thì không (user chốt 2026-12-28) | App phải ghi audit mọi lượt gọi, mà lượt bị từ chối không tới filter của app | [McpToolAccessFilterSetup](../../src/TqkLibrary.Asp.ToolKit.Mcp/McpToolAccessFilterSetup.cs) |
 | Events ném exception thì chỉ ghi log: không mở quyền, không đổi lỗi client nhận (trừ body mà `OnTokenRejectedAsync` đã ghi); client tự huỷ thì không ghi log lỗi (user chốt 2026-12-28) | Lỗi audit không được thành lỗ hổng | hai file trên |
 | `OnToolRefusedAsync` luôn chạy trong scope do thư viện tạo | Ở stateful, SDK chạy message filter với service gốc của app, scope của request chỉ mở sau đó | [McpToolAccessFilterSetup](../../src/TqkLibrary.Asp.ToolKit.Mcp/McpToolAccessFilterSetup.cs) |
+| `Allow` nhận hàm nạp danh sách tool: chỉ gọi ở endpoint, một lần; lỗi thì 503 | Request bị rate limiter chặn không phải trả giá tra quyền | [McpAccessResult](../../src/TqkLibrary.Asp.ToolKit.Mcp/Models/McpAccessResult.cs) |
 | Middleware trả lại `HttpContext.User` ban đầu khi request xong | Trang lỗi do middleware ngoài chạy lại không được mang danh nghĩa token | [McpAccessGate](../../src/TqkLibrary.Asp.ToolKit.Mcp/McpAccessGate.cs) |
 
 ## Câu hỏi còn mở
