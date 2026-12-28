@@ -5,7 +5,7 @@
 	<PropertyGroup>
 		<VersionPrefix>1.0.0</VersionPrefix>
 		<!-- Prerelease; remove this line to release 1.0.0 -->
-		<VersionSuffix Condition="'$(TqkRelease)' == 'true'">preview.1</VersionSuffix>
+		<VersionSuffix Condition="'$(TqkRelease)' == 'true'">preview.2</VersionSuffix>
 	</PropertyGroup>
 
 	<ItemGroup>
