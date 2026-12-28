@@ -1,10 +1,13 @@
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
-using System.Security.Claims;
+using System.Text.Json;
 using System.Text.Json.Nodes;
+using TqkLibrary.Asp.ToolKit.Mcp.Interfaces;
+using TqkLibrary.Asp.ToolKit.Mcp.Models;
 
 namespace TqkLibrary.Asp.ToolKit.Mcp
 {
@@ -50,19 +53,28 @@ namespace TqkLibrary.Asp.ToolKit.Mcp
             };
 
         private McpMessageHandler CheckCallMessage(McpMessageHandler next)
-            => (context, cancellationToken) =>
+            => async (context, cancellationToken) =>
             {
                 if (context.JsonRpcMessage is JsonRpcRequest { Method: RequestMethods.ToolsCall } request)
-                    ThrowIfNotAllowed(context.User, ReadToolName(request));
-                return next(context, cancellationToken);
+                {
+                    var toolName = ReadToolName(request);
+                    // The SDK opens the scope of a request after the message filters; until then a session has the root services.
+                    if (!McpAccessIdentity.IsAllowed(context.User, toolName))
+                        throw await RefuseAsync(context, toolName, (request.Params as JsonObject)?["arguments"],
+                            context.Server.ServerOptions.ScopeRequests, cancellationToken);
+                }
+                await next(context, cancellationToken);
             };
 
         private McpRequestHandler<CallToolRequestParams, CallToolResult> CheckCall(
             McpRequestHandler<CallToolRequestParams, CallToolResult> next)
-            => (request, cancellationToken) =>
+            => async (request, cancellationToken) =>
             {
-                ThrowIfNotAllowed(request.User, request.Params?.Name);
-                return next(request, cancellationToken);
+                if (!McpAccessIdentity.IsAllowed(request.User, request.Params?.Name))
+                    throw await RefuseAsync(request, request.Params?.Name,
+                        request.Params?.Arguments is { } arguments ? JsonSerializer.SerializeToNode(arguments) : null,
+                        false, cancellationToken);
+                return await next(request, cancellationToken);
             };
 
         private static string? ReadToolName(JsonRpcRequest request)
@@ -70,13 +82,29 @@ namespace TqkLibrary.Asp.ToolKit.Mcp
                 ? name
                 : null;
 
-        private void ThrowIfNotAllowed(ClaimsPrincipal? user, string? toolName)
+        /// <summary>Tells the events, then gives the error for the client; the same one whatever the events do.</summary>
+        private async Task<McpProtocolException> RefuseAsync(MessageContext context, string? toolName, JsonNode? arguments, bool newScope,
+            CancellationToken cancellationToken)
         {
-            if (McpAccessIdentity.IsAllowed(user, toolName))
-                return;
             _logger.LogInformation("MCP tool call refused: {Tool} is not allowed for this token.", toolName);
+            try
+            {
+                await using var scope = newScope ? context.Services?.CreateAsyncScope() : null;
+                if ((scope?.ServiceProvider ?? context.Services)?.GetService<IMcpAccessEvents>() is { } events)
+                {
+                    var isRegistered = toolName is not null
+                        && context.Server.ServerOptions.ToolCollection?.TryGetPrimitive(toolName, out _) == true;
+                    await events.OnToolRefusedAsync(
+                        new McpToolRefusal(context.User, toolName, arguments, isRegistered), cancellationToken);
+                }
+            }
+            catch (Exception ex)
+            {
+                if (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+                    _logger.LogError(ex, "{Method} failed; the call stays refused.", nameof(IMcpAccessEvents.OnToolRefusedAsync));
+            }
             // Same error as the SDK gives for a tool that does not exist, so a hidden tool is not revealed.
-            throw new McpProtocolException($"Unknown tool: '{toolName}'", McpErrorCode.InvalidParams);
+            return new McpProtocolException($"Unknown tool: '{toolName}'", McpErrorCode.InvalidParams);
         }
     }
 }

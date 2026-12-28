@@ -22,8 +22,8 @@ namespace TqkLibrary.Asp.ToolKit.Mcp.Models
         public IReadOnlyList<Claim> Claims { get; }
 
         /// <summary>
-        /// Refuses the token: the client gets a plain 401. <paramref name="error"/> is only written to the log, so a
-        /// client cannot tell an unknown token from an expired or revoked one.
+        /// Refuses the token: the client gets a plain 401. <paramref name="error"/> is only written to the log and given to
+        /// <see cref="Interfaces.IMcpAccessEvents"/>, so a client cannot tell an unknown token from an expired or revoked one.
         /// </summary>
         public static McpAccessResult Deny(string error)
         {

@@ -29,6 +29,19 @@ namespace TqkLibrary.Asp.ToolKit.Mcp.Extensions
         }
 
         /// <summary>
+        /// Registers <typeparamref name="TEvents"/> (scoped) to shape the answer to a refused token and to record refused
+        /// tool calls. Optional, and without effect unless <see cref="WithTqkAccess"/> is called too.
+        /// </summary>
+        public static IMcpServerBuilder WithTqkAccessEvents<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TEvents>(
+            this IMcpServerBuilder builder)
+            where TEvents : class, IMcpAccessEvents
+        {
+            ArgumentNullException.ThrowIfNull(builder);
+            builder.Services.Replace(ServiceDescriptor.Scoped<IMcpAccessEvents, TEvents>());
+            return builder;
+        }
+
+        /// <summary>
         /// Optional: runs the token check of <see cref="MapTqkMcp"/> here instead of in the endpoint, so that the middleware
         /// after it sees the token's claims on <see cref="Microsoft.AspNetCore.Http.HttpContext.User"/>. Place it after
         /// <c>UseRouting</c> and before <c>UseRateLimiter</c>; before <c>UseRouting</c> it does nothing. A refused request

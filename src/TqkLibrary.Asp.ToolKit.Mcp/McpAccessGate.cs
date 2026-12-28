@@ -78,7 +78,7 @@ namespace TqkLibrary.Asp.ToolKit.Mcp
             var token = ReadToken(context.Request);
             if (token is null)
             {
-                Reject(context);
+                await RejectAsync(context, null);
                 return null;
             }
 
@@ -100,7 +100,7 @@ namespace TqkLibrary.Asp.ToolKit.Mcp
             if (access.Error is not null)
             {
                 _logger.LogInformation("MCP token refused: {Error}", access.Error);
-                Reject(context);
+                await RejectAsync(context, access.Error);
                 return null;
             }
             return access;
@@ -122,10 +122,30 @@ namespace TqkLibrary.Asp.ToolKit.Mcp
             return token.Length == 0 ? null : token;
         }
 
-        private static void Reject(HttpContext context)
+        private async Task RejectAsync(HttpContext context, string? error)
         {
-            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-            context.Response.Headers[HeaderNames.WWWAuthenticate] = "Bearer";
+            var response = context.Response;
+            response.StatusCode = StatusCodes.Status401Unauthorized;
+            response.Headers[HeaderNames.WWWAuthenticate] = "Bearer";
+
+            var headers = response.Headers.ToArray();
+            try
+            {
+                if (context.RequestServices.GetService<IMcpAccessEvents>() is { } events)
+                    await events.OnTokenRejectedAsync(context, error, context.RequestAborted);
+            }
+            catch (Exception ex)
+            {
+                if (ex is not OperationCanceledException || !context.RequestAborted.IsCancellationRequested)
+                    _logger.LogError(ex, "{Method} failed; the token stays refused.", nameof(IMcpAccessEvents.OnTokenRejectedAsync));
+                if (response.HasStarted)
+                    return;
+                // Undo a half-made answer.
+                response.StatusCode = StatusCodes.Status401Unauthorized;
+                response.Headers.Clear();
+                foreach (var header in headers)
+                    response.Headers[header.Key] = header.Value;
+            }
         }
 
         private sealed record CheckedAccess(Endpoint Endpoint, McpAccessResult Access);
