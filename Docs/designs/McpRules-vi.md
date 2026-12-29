@@ -37,5 +37,5 @@ Nơi DUY NHẤT ghi luật đã chốt về phân quyền tool MCP theo token; d
 
 ## Câu hỏi còn mở
 
-- Chuyển các app đang tự viết MCP sang gói này: chưa làm, mỗi app một nhánh.
-- Có lọc cả prompt và resource không: chưa có app nào cần.
+- Khi nào phát hành bản chính thức 1.0.0: đang ở `1.0.0-preview.2` (2026-12-29), đã có ba app dùng.
+- Có lọc cả prompt và resource không: chưa làm, chờ user quyết; hiện prompt và resource hiện cho mọi token hợp lệ.
