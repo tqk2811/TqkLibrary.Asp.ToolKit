@@ -1,5 +1,6 @@
 using SkiaSharp;
 
+using TqkLibrary.Asp.ToolKit.Captcha.Enums;
 using TqkLibrary.Asp.ToolKit.Captcha.Options;
 
 using Xunit;
@@ -8,16 +9,19 @@ namespace TqkLibrary.Asp.ToolKit.Captcha.Tests;
 
 public sealed class CaptchaImageRendererTests
 {
-    [Fact]
-    public void Render_ReturnsPngOfTheConfiguredSize_DifferentEachTime()
+    [Theory]
+    [InlineData(CaptchaImageStyle.Decoy)]
+    [InlineData(CaptchaImageStyle.Classic)]
+    public void Render_ReturnsPngOfTheConfiguredSize_DifferentEachTime(CaptchaImageStyle style)
     {
-        var renderer = new CaptchaImageRenderer(new CaptchaImageOptions { DisplayWidth = 160, DisplayHeight = 50, PixelRatio = 3 });
+        var renderer = new CaptchaImageRenderer(new CaptchaImageOptions { Style = style, DisplayWidth = 160, DisplayHeight = 50, PixelRatio = 3 });
 
-        var first = renderer.Render("7KCUV");
+        var first = renderer.Render("AKCUV");
 
         using var bitmap = SKBitmap.Decode(first);
         Assert.Equal((480, 150), (bitmap.Width, bitmap.Height));
-        Assert.NotEqual(first, renderer.Render("7KCUV"));
+        Assert.Equal(new byte[] { 0x89, (byte)'P', (byte)'N', (byte)'G' }, first[..4]);
+        Assert.NotEqual(first, renderer.Render("AKCUV"));
     }
 
     [Theory]
@@ -30,6 +34,27 @@ public sealed class CaptchaImageRendererTests
         Assert.Contains(bitmap.Pixels, x => x != new CaptchaImageOptions().Background);
     }
 
+    [Fact]
+    public void DefaultStyle_IsDecoy_WithTheChosenStrengths()
+    {
+        var options = new CaptchaImageOptions();
+        Assert.Equal((CaptchaImageStyle.Decoy, 2.4f, 0.3f), (options.Style, options.DecoyShadeGain, options.DecoyRingOpacity));
+    }
+
+    [Fact]
+    public void Render_DrawsEveryDefaultCharacter_InBothCases()
+    {
+        var renderer = new CaptchaImageRenderer();
+        Assert.NotEmpty(renderer.Render(CaptchaTextGenerator.Alphabet));
+        Assert.NotEmpty(renderer.Render(CaptchaTextGenerator.Alphabet.ToLowerInvariant()));
+    }
+
+    [Theory]
+    [InlineData("AB7")]
+    [InlineData("A B")]
+    public void Render_Decoy_RejectsCharactersOutsideTheFont(string text) =>
+        Assert.Throws<InvalidOperationException>(() => new CaptchaImageRenderer().Render(text));
+
     [Theory]
     [InlineData("")]
     [InlineData("  ")]
@@ -40,7 +65,12 @@ public sealed class CaptchaImageRendererTests
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => new CaptchaImageRenderer(new() { DisplayWidth = 0 }));
         Assert.Throws<ArgumentException>(() => new CaptchaImageRenderer(new() { Palette = [] }));
-        Assert.Throws<ArgumentException>(() => new CaptchaImageRenderer(new() { FontFamilies = [] }));
+        Assert.Throws<ArgumentException>(() => new CaptchaImageRenderer(new() { Style = CaptchaImageStyle.Classic, FontFamilies = [] }));
+        Assert.Throws<ArgumentException>(() => new CaptchaImageRenderer(new() { Palette = [SKColors.Red, SKColors.Red] }));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new CaptchaImageRenderer(new() { DecoyShadeGain = 0 }));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new CaptchaImageRenderer(new() { DecoyShadeGain = float.NaN }));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new CaptchaImageRenderer(new() { DecoyRingOpacity = 1.1f }));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new CaptchaImageRenderer(new() { Style = (CaptchaImageStyle)9 }));
     }
 
     [Fact]
@@ -64,7 +94,7 @@ public sealed class CaptchaImageRendererTests
     {
         var text = CaptchaTextGenerator.Create(500);
         Assert.Equal(500, text.Length);
-        Assert.DoesNotContain(text, c => "0O1IL5S2Z8B".Contains(c));
+        Assert.All(text, c => Assert.Contains(c, "ACDEFGHJKLPRTUVXY"));
     }
 
     /// <summary>WCAG contrast ratio.</summary>

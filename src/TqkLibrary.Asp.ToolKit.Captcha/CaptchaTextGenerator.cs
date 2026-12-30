@@ -5,8 +5,10 @@ namespace TqkLibrary.Asp.ToolKit.Captcha;
 /// <summary>Random CAPTCHA answers from a cryptographic source.</summary>
 public static class CaptchaTextGenerator
 {
-    /// <summary>Upper-case letters and digits without the easily confused ones (0/O, 1/I/L, 5/S, 2/Z, 8/B).</summary>
-    public const string Alphabet = "ACDEFGHJKMNPQRTUVWXY34679";
+    /// <summary>
+    /// Upper-case letters that stay apart when blurred: no M, N, W, B, S, Z, O, Q, I. Letters only, because the default image style draws A to Z.
+    /// </summary>
+    public const string Alphabet = "ACDEFGHJKLPRTUVXY";
 
     public static string Create(int length = 5) => RandomNumberGenerator.GetString(Alphabet, length);
 }

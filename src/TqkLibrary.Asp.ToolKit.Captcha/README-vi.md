@@ -4,7 +4,11 @@
 
 Tự vẽ ảnh CAPTCHA (PNG): không cần dịch vụ ngoài, không cần API key.
 
-Mỗi chữ một màu, trộn chữ đặc và chữ rỗng chỉ có viền, chữ chạm nhau, đường nhiễu trùng màu chữ đè lên chữ, rồi méo sóng cả ảnh. Mỗi lần gọi ra một ảnh khác.
+Mỗi chữ một màu, đường nhiễu trùng màu chữ đè lên chữ, thêm chấm nhiễu, rồi méo sóng cả ảnh. Mỗi lần gọi ra một ảnh khác.
+
+Mặc định chữ được vẽ bằng [Decoy Font](#decoy-font) nhúng sẵn: chữ to, mờ, có màu mà người nhìn thấy là đáp án, còn nét viền mảnh và sắc đè lên lại là một chữ **khác**. Chữ của viền được chọn ngẫu nhiên cho từng ảnh (không bao giờ là chữ thật, cũng không phải cặp cố định sẵn trong font), bằng một màu khác.
+
+Nên ghi cho người dùng biết phải đọc gì, ví dụ: *"Nhập các chữ to, mờ, có màu; bỏ qua nét viền mảnh"*.
 
 ## Cài đặt
 
@@ -18,7 +22,7 @@ dotnet add package TqkLibrary.Asp.ToolKit.Captcha --prerelease
 builder.Services.AddSingleton(new CaptchaImageRenderer());   // thread-safe
 
 // In the endpoint that serves the image:
-var answer = CaptchaTextGenerator.Create();                  // 5 characters, no 0/O, 1/I/L, 5/S, 2/Z, 8/B
+var answer = CaptchaTextGenerator.Create();                  // 5 capital letters from ACDEFGHJKLPRTUVXY
 byte[] png = renderer.Render(answer);
 ```
 
@@ -26,16 +30,24 @@ byte[] png = renderer.Render(answer);
 <img src="/captcha.png" width="200" height="70" alt="CAPTCHA" />
 ```
 
-Đổi hình thức bằng `CaptchaImageOptions` (cỡ ảnh, màu nền, bảng màu chữ, font):
+Đổi hình thức bằng `CaptchaImageOptions` (cỡ ảnh, màu nền, bảng màu chữ, kiểu vẽ):
 
 ```csharp
 new CaptchaImageRenderer(new CaptchaImageOptions
 {
     DisplayWidth = 240, DisplayHeight = 80, PixelRatio = 2,
     Background = SKColors.White,
-    FontFamilies = ["Arial", "Georgia"],
+    DecoyShadeGain = 2.4f,      // how strong the real letter is (default)
+    DecoyRingOpacity = 0.3f,    // how visible the fake outline is, 0 to 1 (default)
 });
 ```
+
+| `Style` | Chữ | Ký tự vẽ được |
+|---|---|---|
+| `CaptchaImageStyle.Decoy` (mặc định) | chữ mờ của font nhúng sẵn, bên trên là viền giả | A đến Z (chữ thường vẽ thành chữ hoa) |
+| `CaptchaImageStyle.Classic` | trộn chữ đặc và chữ rỗng, chạm nhau, bằng font cài trên máy (`FontFamilies`) | tuỳ font |
+
+`Render` ném `InvalidOperationException` khi gặp ký tự mà kiểu đang chọn không vẽ được.
 
 ## Phần app phải tự làm
 
@@ -45,11 +57,17 @@ Package chỉ vẽ ảnh. App phải:
 - trả ảnh kèm `Cache-Control: no-store`;
 - đặt rate limit cho endpoint ảnh: mỗi lượt gọi đều tốn CPU.
 
-CAPTCHA ảnh chặn được bot thông thường; OCR và model AI đời mới vẫn đọc được một phần. Luôn giữ thêm một mức rate limit chặn hẳn phía sau.
+CAPTCHA ảnh chặn được bot thông thường, không chặn được bot quyết tâm. Thử nghiệm nội bộ nhỏ (12 ảnh mỗi kiểu): đưa ảnh thẳng cho model AI thì nó đọc đúng 8–12/12 ảnh `Classic` và 0/12 ảnh `Decoy`; nhưng làm mờ ảnh `Decoy` trước thì nó đọc được 11/12. Vậy `Decoy` chỉ làm việc giải tốn công hơn: vẫn phải có một mức rate limit chặn hẳn phía sau.
 
 ## Linux
 
-App cài thêm `SkiaSharp.NativeAssets.Linux` (cần `libfontconfig1`) và máy phải có ít nhất một font. Không có font dùng được thì `Render` ném `InvalidOperationException` thay vì trả ảnh không có chữ.
+App cài thêm `SkiaSharp.NativeAssets.Linux` (cần `libfontconfig1`). Kiểu `Decoy` chỉ dùng font nhúng sẵn. Kiểu `Classic` còn cần máy có ít nhất một font; không có thì `Render` ném `InvalidOperationException` thay vì trả ảnh không có chữ.
+
+## Decoy Font
+
+Package nhúng nguyên bản (không sửa) **Decoy Font** (c) 2026 Mixfont, <https://www.mixfont.com/experiments/decoy-font>, nét chữ dẫn xuất từ DejaVu Sans Mono.
+
+Giấy phép MIT của package chỉ áp dụng cho code. Font được phân phối theo giấy phép riêng (được dùng, cài và chia sẻ miễn phí, theo giấy phép DejaVu Fonts): [DecoyFont-LICENSE.txt](https://github.com/tqk2811/TqkLibrary.Asp.ToolKit/blob/master/src/TqkLibrary.Asp.ToolKit.Captcha/Fonts/DecoyFont-LICENSE.txt), trong gói NuGet nằm ở `licenses/DecoyFont-LICENSE.txt`.
 
 ## Phụ thuộc
 

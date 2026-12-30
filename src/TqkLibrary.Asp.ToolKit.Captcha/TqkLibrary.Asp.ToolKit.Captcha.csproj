@@ -11,4 +11,10 @@
 		<PackageReference Include="SkiaSharp" />
 	</ItemGroup>
 
+	<ItemGroup>
+		<!-- Distributed under its own license (Fonts\DecoyFont-LICENSE.txt), embedded unmodified. -->
+		<EmbeddedResource Include="Fonts\DecoyFont.ttf" LogicalName="TqkLibrary.Asp.ToolKit.Captcha.Fonts.DecoyFont.ttf" />
+		<InternalsVisibleTo Include="TqkLibrary.Asp.ToolKit.Captcha.Tests" />
+	</ItemGroup>
+
 </Project>

@@ -1,5 +1,7 @@
 using SkiaSharp;
 
+using TqkLibrary.Asp.ToolKit.Captcha.Enums;
+
 namespace TqkLibrary.Asp.ToolKit.Captcha.Options;
 
 /// <summary>Look of the images drawn by <see cref="CaptchaImageRenderer"/>. The defaults suit a text of 4 to 6 characters.</summary>
@@ -25,6 +27,21 @@ public sealed class CaptchaImageOptions
         new(190, 30, 45), new(25, 85, 190), new(20, 115, 60), new(125, 45, 165), new(150, 75, 10), new(0, 105, 120), new(180, 25, 115), new(50, 55, 70),
     ];
 
-    /// <summary>Font families picked at random per letter. A family missing on the machine falls back to the system default font.</summary>
+    /// <summary>How the letters are drawn.</summary>
+    public CaptchaImageStyle Style { get; init; } = CaptchaImageStyle.Decoy;
+
+    /// <summary>
+    /// <see cref="CaptchaImageStyle.Decoy"/> only: multiplies the opacity of the blurred real letter. Higher is easier to read, for people and
+    /// programs alike.
+    /// </summary>
+    public float DecoyShadeGain { get; init; } = 2.4f;
+
+    /// <summary><see cref="CaptchaImageStyle.Decoy"/> only: opacity (0 to 1) of the thin outline of the fake letter.</summary>
+    public float DecoyRingOpacity { get; init; } = 0.3f;
+
+    /// <summary>
+    /// <see cref="CaptchaImageStyle.Classic"/> only: font families picked at random per letter. A family missing on the machine falls back to the
+    /// system default font.
+    /// </summary>
     public IReadOnlyList<string> FontFamilies { get; init; } = ["Arial", "Georgia", "Verdana", "Trebuchet MS"];
 }

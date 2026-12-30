@@ -4,7 +4,7 @@
 	<metadata>
 		<id>$id$</id>
 		<version>$version$</version>
-		<description>Self-drawn CAPTCHA images (PNG) with no external service: solid and outlined letters in different colors, noise curves in the letter colors, wave distortion. Needs no API key.</description>
+		<description>Self-drawn CAPTCHA images (PNG) with no external service: blurred letters under decoy outlines (embedded Decoy Font, under its own license in licenses/), or solid and outlined letters; noise curves in the letter colors, wave distortion. Needs no API key.</description>
 		<authors>tqk2811</authors>
 		<projectUrl>https://github.com/tqk2811/TqkLibrary.Asp.ToolKit</projectUrl>
 		<repository type="git" url="https://github.com/tqk2811/TqkLibrary.Asp.ToolKit.git"/>
@@ -18,6 +18,7 @@
 	</metadata>
 	<files>
 		<file src="README.md" target="docs\" />
+		<file src="Fonts\DecoyFont-LICENSE.txt" target="licenses\" />
 		<file src="bin\Release\net10.0\TqkLibrary.Asp.ToolKit.Captcha.dll" target="lib\net10.0\" />
 		<file src="bin\Release\net10.0\TqkLibrary.Asp.ToolKit.Captcha.pdb" target="lib\net10.0\" />
 		<file src="bin\Release\net10.0\TqkLibrary.Asp.ToolKit.Captcha.xml" target="lib\net10.0\" />
