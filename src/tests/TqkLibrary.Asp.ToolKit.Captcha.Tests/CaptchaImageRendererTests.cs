@@ -49,6 +49,14 @@ public sealed class CaptchaImageRendererTests
         Assert.NotEmpty(renderer.Render(CaptchaTextGenerator.Alphabet.ToLowerInvariant()));
     }
 
+    [Fact]
+    public void Render_AcceptsAPaletteWithDuplicates()
+    {
+        var renderer = new CaptchaImageRenderer(new() { Palette = [SKColors.Red, SKColors.Red, SKColors.Blue] });
+        for (var i = 0; i < 50; i++)
+            Assert.NotEmpty(renderer.Render("AC"));
+    }
+
     [Theory]
     [InlineData("AB7")]
     [InlineData("A B")]
@@ -94,7 +102,7 @@ public sealed class CaptchaImageRendererTests
     {
         var text = CaptchaTextGenerator.Create(500);
         Assert.Equal(500, text.Length);
-        Assert.All(text, c => Assert.Contains(c, "ACDEFGHJKLPRTUVXY"));
+        Assert.All(text, c => Assert.Contains(c, "ACDEFGHJKLPTUXY"));
     }
 
     /// <summary>WCAG contrast ratio.</summary>

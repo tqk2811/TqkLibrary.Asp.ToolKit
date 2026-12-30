@@ -4,7 +4,7 @@ namespace TqkLibrary.Asp.ToolKit.Captcha.Enums;
 public enum CaptchaImageStyle
 {
     /// <summary>
-    /// The embedded Decoy Font: the real letter is a large soft colored blur, and a thin crisp outline of a different letter lies over it.
+    /// The embedded Decoy Font: the real letter is a large soft colored blur, and a thin crisp outline of a random letter lies over it.
     /// Only draws A to Z (lower case is drawn as upper case).
     /// </summary>
     Decoy,

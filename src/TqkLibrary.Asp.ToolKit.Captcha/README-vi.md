@@ -6,7 +6,7 @@ Tự vẽ ảnh CAPTCHA (PNG): không cần dịch vụ ngoài, không cần API
 
 Mỗi chữ một màu, đường nhiễu trùng màu chữ đè lên chữ, thêm chấm nhiễu, rồi méo sóng cả ảnh. Mỗi lần gọi ra một ảnh khác.
 
-Mặc định chữ được vẽ bằng [Decoy Font](#decoy-font) nhúng sẵn: chữ to, mờ, có màu mà người nhìn thấy là đáp án, còn nét viền mảnh và sắc đè lên lại là một chữ **khác**. Chữ của viền được chọn ngẫu nhiên cho từng ảnh (không bao giờ là chữ thật, cũng không phải cặp cố định sẵn trong font), bằng một màu khác.
+Mặc định chữ được vẽ bằng [Decoy Font](#decoy-font) nhúng sẵn: chữ to, mờ, có màu mà người nhìn thấy là đáp án, còn nét viền mảnh và sắc đè lên là một chữ không liên quan. Chữ của viền được chọn ngẫu nhiên cho từng ảnh nên không nói lên gì về đáp án (thỉnh thoảng trùng đúng chữ thật), và luôn khác màu chữ.
 
 Nên ghi cho người dùng biết phải đọc gì, ví dụ: *"Nhập các chữ to, mờ, có màu; bỏ qua nét viền mảnh"*.
 
@@ -22,7 +22,7 @@ dotnet add package TqkLibrary.Asp.ToolKit.Captcha --prerelease
 builder.Services.AddSingleton(new CaptchaImageRenderer());   // thread-safe
 
 // In the endpoint that serves the image:
-var answer = CaptchaTextGenerator.Create();                  // 5 capital letters from ACDEFGHJKLPRTUVXY
+var answer = CaptchaTextGenerator.Create();                  // 5 capital letters from ACDEFGHJKLPTUXY
 byte[] png = renderer.Render(answer);
 ```
 
@@ -54,10 +54,11 @@ new CaptchaImageRenderer(new CaptchaImageOptions
 Package chỉ vẽ ảnh. App phải:
 
 - giữ đáp án ở server (không để trong trang hay cookie đọc được), cho hết hạn, và mỗi đáp án chỉ kiểm **một lần**, đúng hay sai;
+- mỗi đáp án chỉ vẽ **một** ảnh, mỗi lần xin ảnh thì tạo đáp án mới: có nhiều ảnh của cùng một đáp án thì so với nhau là đọc ra;
 - trả ảnh kèm `Cache-Control: no-store`;
 - đặt rate limit cho endpoint ảnh: mỗi lượt gọi đều tốn CPU.
 
-CAPTCHA ảnh chặn được bot thông thường, không chặn được bot quyết tâm. Thử nghiệm nội bộ nhỏ (12 ảnh mỗi kiểu): đưa ảnh thẳng cho model AI thì nó đọc đúng 8–12/12 ảnh `Classic` và 0/12 ảnh `Decoy`; nhưng làm mờ ảnh `Decoy` trước thì nó đọc được 11/12. Vậy `Decoy` chỉ làm việc giải tốn công hơn: vẫn phải có một mức rate limit chặn hẳn phía sau.
+CAPTCHA ảnh chặn được bot thông thường, không chặn được bot quyết tâm. Thử nghiệm nội bộ nhỏ (12/2026, mỗi lượt 12–16 ảnh, đưa ảnh thẳng cho Claude Sonnet và Opus): ảnh `Classic` giải đúng 8–12/12. Ảnh `Decoy` thì được dặn đọc chữ mờ cũng chỉ giải đúng từ 0/16 tới 3/12, còn làm mờ ảnh trước thì 11/12. Vậy `Decoy` chỉ làm việc giải tốn công hơn: vẫn phải có một mức rate limit chặn hẳn phía sau.
 
 ## Linux
 
@@ -67,7 +68,12 @@ App cài thêm `SkiaSharp.NativeAssets.Linux` (cần `libfontconfig1`). Kiểu `
 
 Package nhúng nguyên bản (không sửa) **Decoy Font** (c) 2026 Mixfont, <https://www.mixfont.com/experiments/decoy-font>, nét chữ dẫn xuất từ DejaVu Sans Mono.
 
-Giấy phép MIT của package chỉ áp dụng cho code. Font được phân phối theo giấy phép riêng (được dùng, cài và chia sẻ miễn phí, theo giấy phép DejaVu Fonts): [DecoyFont-LICENSE.txt](https://github.com/tqk2811/TqkLibrary.Asp.ToolKit/blob/master/src/TqkLibrary.Asp.ToolKit.Captcha/Fonts/DecoyFont-LICENSE.txt), trong gói NuGet nằm ở `licenses/DecoyFont-LICENSE.txt`.
+Giấy phép MIT của package chỉ áp dụng cho code. Font được phân phối theo giấy phép riêng (được dùng, cài và chia sẻ miễn phí, theo giấy phép DejaVu Fonts): [DecoyFont-LICENSE.txt](https://github.com/tqk2811/TqkLibrary.Asp.ToolKit/blob/master/src/TqkLibrary.Asp.ToolKit.Captcha/Fonts/DecoyFont-LICENSE.txt), trong gói NuGet nằm ở `licenses/DecoyFont-LICENSE.txt` và được nhúng trong dll cạnh font.
+
+## Nâng cấp từ 1.0.0-preview.1
+
+- Kiểu mặc định nay là `Decoy`: bỏ qua `FontFamilies` và chỉ vẽ A đến Z, đáp án có chữ số sẽ ném lỗi. Muốn như cũ thì đặt `Style = CaptchaImageStyle.Classic`.
+- `CaptchaTextGenerator.Create()` chỉ còn sinh chữ cái.
 
 ## Phụ thuộc
 

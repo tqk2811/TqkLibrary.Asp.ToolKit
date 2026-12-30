@@ -1,7 +1,8 @@
+using System.Security.Cryptography;
+
 using SkiaSharp;
 
 using TqkLibrary.Asp.ToolKit.Captcha.Fonts;
-using TqkLibrary.Asp.ToolKit.Captcha.Fonts.Models;
 using TqkLibrary.Asp.ToolKit.Captcha.Helpers;
 using TqkLibrary.Asp.ToolKit.Captcha.Painting.Interfaces;
 using TqkLibrary.Asp.ToolKit.Captcha.Painting.Models;
@@ -9,7 +10,7 @@ using TqkLibrary.Asp.ToolKit.Captcha.Painting.Models;
 namespace TqkLibrary.Asp.ToolKit.Captcha.Painting;
 
 /// <summary>
-/// Big blurred letters of the <see cref="DecoyFont"/>, each under a thin outline of another letter. The outline is drawn at random here: the pairs
+/// Big blurred letters of the <see cref="DecoyFont"/>, each under a thin outline of a random letter. The outline is drawn at random here: the pairs
 /// built into the font never change, so a solver could look the real letter up from them.
 /// </summary>
 internal sealed class DecoyTextPainter : ICaptchaTextPainter
@@ -50,7 +51,7 @@ internal sealed class DecoyTextPainter : ICaptchaTextPainter
         using var paint = new SKPaint { IsAntialias = true };
         for (var i = 0; i < text.Length; i++)
         {
-            font.Size = Math.Min(step / .6f, _height) * CaptchaRandom.Range(.95f, 1.08f);
+            font.Size = Math.Min(step / .6f, _height * .9f) * CaptchaRandom.Range(.95f, 1.08f);
             var color = colors[i % colors.Length];
 
             var restore = canvas.Save();
@@ -64,7 +65,7 @@ internal sealed class DecoyTextPainter : ICaptchaTextPainter
                 Fill(shade.GlyphId, color.WithAlpha((byte)Math.Min(byte.MaxValue, shade.Alpha * _shadeGain)));
 
             var ringColor = CaptchaRandom.Pick(ringPool.Where(x => x != color).ToArray());
-            Fill(_font.GetRingGlyphId(PickRingLetter(letters[i], text[i])), ringColor.WithAlpha(_ringAlpha));
+            Fill(_font.GetRingGlyphId(PickRingLetter()), ringColor.WithAlpha(_ringAlpha));
             canvas.RestoreToCount(restore);
         }
 
@@ -78,11 +79,9 @@ internal sealed class DecoyTextPainter : ICaptchaTextPainter
         }
     }
 
-    /// <summary>A random letter for the outline: neither the real letter nor the one the font pairs with it.</summary>
-    internal static char PickRingLetter(DecoyLetter letter, char character)
-    {
-        var real = char.ToUpperInvariant(character);
-        var candidates = Enumerable.Range('A', 26).Select(x => (char)x).Where(x => x != real && x != letter.OriginalRingLetter).ToArray();
-        return CaptchaRandom.Pick(candidates);
-    }
+    /// <summary>
+    /// Any of the 26 letters, on purpose not looking at the real one: leaving the real letter out would tell a solver what the letter is not, and
+    /// enough images of one answer would give it away.
+    /// </summary>
+    internal static char PickRingLetter() => (char)('A' + RandomNumberGenerator.GetInt32(26));
 }

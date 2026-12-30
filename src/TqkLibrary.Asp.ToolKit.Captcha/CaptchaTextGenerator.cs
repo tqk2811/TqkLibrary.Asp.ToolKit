@@ -6,9 +6,10 @@ namespace TqkLibrary.Asp.ToolKit.Captcha;
 public static class CaptchaTextGenerator
 {
     /// <summary>
-    /// Upper-case letters that stay apart when blurred: no M, N, W, B, S, Z, O, Q, I. Letters only, because the default image style draws A to Z.
+    /// Upper-case letters without the ones most easily mixed up when blurred (M, N, W, B, S, Z, O, Q, I, R, V). Letters only, because the default
+    /// image style draws A to Z.
     /// </summary>
-    public const string Alphabet = "ACDEFGHJKLPRTUVXY";
+    public static readonly string Alphabet = "ACDEFGHJKLPTUXY";
 
     public static string Create(int length = 5) => RandomNumberGenerator.GetString(Alphabet, length);
 }

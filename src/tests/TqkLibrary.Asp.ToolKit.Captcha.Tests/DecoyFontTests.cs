@@ -38,19 +38,18 @@ public sealed class DecoyFontTests
     }
 
     [Fact]
-    public void RingDrawnOverALetter_IsNeverTheLetterItselfNorTheFontsPair()
+    public void RingLetters_CoverTheWholeAlphabet_SoTheyRuleNothingOut()
     {
-        for (var character = 'A'; character <= 'Z'; character++)
-        {
-            var letter = _font.GetLetter(character);
-            for (var i = 0; i < 500; i++)
-            {
-                var ring = DecoyTextPainter.PickRingLetter(letter, char.ToLowerInvariant(character));
-                Assert.InRange(ring, 'A', 'Z');
-                Assert.NotEqual(character, ring);
-                Assert.NotEqual(letter.OriginalRingLetter, ring);
-            }
-        }
+        var drawn = Enumerable.Range(0, 5000).Select(_ => DecoyTextPainter.PickRingLetter()).Distinct().Order();
+        Assert.Equal("ABCDEFGHIJKLMNOPQRSTUVWXYZ", string.Concat(drawn));
+    }
+
+    [Fact]
+    public void FontLicense_IsEmbeddedNextToTheFont()
+    {
+        using var stream = typeof(DecoyFont).Assembly.GetManifestResourceStream("TqkLibrary.Asp.ToolKit.Captcha.Fonts.DecoyFont-LICENSE.txt");
+        Assert.NotNull(stream);
+        Assert.Contains("Bitstream Vera Fonts Copyright", new StreamReader(stream).ReadToEnd());
     }
 
     [Fact]

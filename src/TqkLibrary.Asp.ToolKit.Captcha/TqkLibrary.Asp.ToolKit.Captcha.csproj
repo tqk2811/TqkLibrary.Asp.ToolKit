@@ -14,6 +14,8 @@
 	<ItemGroup>
 		<!-- Distributed under its own license (Fonts\DecoyFont-LICENSE.txt), embedded unmodified. -->
 		<EmbeddedResource Include="Fonts\DecoyFont.ttf" LogicalName="TqkLibrary.Asp.ToolKit.Captcha.Fonts.DecoyFont.ttf" />
+		<!-- Travels inside the assembly, so an app that ships the dll also ships the license text. -->
+		<EmbeddedResource Include="Fonts\DecoyFont-LICENSE.txt" LogicalName="TqkLibrary.Asp.ToolKit.Captcha.Fonts.DecoyFont-LICENSE.txt" />
 		<InternalsVisibleTo Include="TqkLibrary.Asp.ToolKit.Captcha.Tests" />
 	</ItemGroup>
 

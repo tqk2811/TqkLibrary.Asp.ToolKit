@@ -20,6 +20,8 @@ public sealed class CaptchaImageRenderer
 {
     private readonly CaptchaImageOptions _options;
     private readonly ICaptchaTextPainter _painter;
+    /// <summary>Without duplicates: the painters rely on every entry being another color.</summary>
+    private readonly SKColor[] _palette;
     private readonly int _width;
     private readonly int _height;
     /// <summary>Sizes below are written for an image 140 pixels high.</summary>
@@ -33,6 +35,7 @@ public sealed class CaptchaImageRenderer
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(_options.PixelRatio, nameof(options));
         if (_options.Palette.Count == 0)
             throw new ArgumentException("Palette must not be empty.", nameof(options));
+        _palette = _options.Palette.Distinct().ToArray();
         _width = _options.DisplayWidth * _options.PixelRatio;
         _height = _options.DisplayHeight * _options.PixelRatio;
         _unit = _height / 140f;
@@ -53,7 +56,7 @@ public sealed class CaptchaImageRenderer
     public byte[] Render(string text)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(text);
-        var colors = _options.Palette.ToArray();
+        var colors = _palette.ToArray();
         RandomNumberGenerator.Shuffle(colors.AsSpan());
         var noise = _painter.Noise;
         // Noise only takes colors that letters use.
@@ -78,7 +81,7 @@ public sealed class CaptchaImageRenderer
 
     private DecoyTextPainter CreateDecoyPainter()
     {
-        if (_options.Palette.Distinct().Count() < 2)
+        if (_palette.Length < 2)
             throw new ArgumentException("The Decoy style needs at least two colors.", "options");
         if (!(_options.DecoyShadeGain > 0))
             throw new ArgumentOutOfRangeException("options", _options.DecoyShadeGain, "DecoyShadeGain must be positive.");
