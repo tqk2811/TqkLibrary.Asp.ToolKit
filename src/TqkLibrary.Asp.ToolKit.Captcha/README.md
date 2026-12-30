@@ -9,7 +9,7 @@ Every letter has its own color, solid and outlined letters are mixed, letters to
 ## Install
 
 ```
-dotnet add package TqkLibrary.Asp.ToolKit.Captcha
+dotnet add package TqkLibrary.Asp.ToolKit.Captcha --prerelease
 ```
 
 ## Usage

@@ -9,7 +9,7 @@ Mỗi chữ một màu, trộn chữ đặc và chữ rỗng chỉ có viền, c
 ## Cài đặt
 
 ```
-dotnet add package TqkLibrary.Asp.ToolKit.Captcha
+dotnet add package TqkLibrary.Asp.ToolKit.Captcha --prerelease
 ```
 
 ## Cách dùng

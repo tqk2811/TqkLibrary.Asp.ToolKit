@@ -22,7 +22,7 @@ dotnet add package TqkLibrary.Asp.ToolKit.Auth.Web
 dotnet add package TqkLibrary.Asp.ToolKit.Auth.Api
 dotnet add package TqkLibrary.Asp.ToolKit.Mcp
 dotnet add package TqkLibrary.Asp.ToolKit.Queue
-dotnet add package TqkLibrary.Asp.ToolKit.Captcha
+dotnet add package TqkLibrary.Asp.ToolKit.Captcha --prerelease
 ```
 
 | Package | Cài vào host nào | Dùng để làm gì |
