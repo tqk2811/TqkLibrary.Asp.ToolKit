@@ -22,6 +22,7 @@ dotnet add package TqkLibrary.Asp.ToolKit.Auth.Web
 dotnet add package TqkLibrary.Asp.ToolKit.Auth.Api
 dotnet add package TqkLibrary.Asp.ToolKit.Mcp
 dotnet add package TqkLibrary.Asp.ToolKit.Queue
+dotnet add package TqkLibrary.Asp.ToolKit.Captcha
 ```
 
 | Package | Cài vào host nào | Dùng để làm gì |
@@ -31,8 +32,9 @@ dotnet add package TqkLibrary.Asp.ToolKit.Queue
 | [`TqkLibrary.Asp.ToolKit.Mcp`](src/TqkLibrary.Asp.ToolKit.Mcp/README-vi.md) | App có MCP server | Mỗi token chỉ thấy và chỉ gọi được những tool app cho phép |
 | `TqkLibrary.Asp.ToolKit.Caching` | Web hoặc API (hoặc cả hai) | Cache `stale-while-refresh` theo nhóm (group), vô hiệu hoá theo group, kênh vô hiệu hoá giữa hai process qua HTTP |
 | `TqkLibrary.Asp.ToolKit.Queue` | Bất kỳ host nào cần xếp hàng việc nền | Hàng đợi điều phối trong process: chính sách cho chạy (trần song song), chia lượt công bằng theo khoá, vé await kết quả |
+| [`TqkLibrary.Asp.ToolKit.Captcha`](src/TqkLibrary.Asp.ToolKit.Captcha/README-vi.md) | Web tự hiện CAPTCHA | Tự vẽ ảnh CAPTCHA (PNG), không cần dịch vụ ngoài hay API key |
 
-Web và API là hai app tách biệt: Web cài `Auth.Web`, API cài `Auth.Api`. `Caching` và `Queue` độc lập với các package còn lại.
+Web và API là hai app tách biệt: Web cài `Auth.Web`, API cài `Auth.Api`. `Caching`, `Queue` và `Captcha` độc lập với các package còn lại.
 
 ## Cơ chế tổng quan của Auth
 
