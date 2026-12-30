@@ -47,7 +47,9 @@ public sealed class KeyedStaleWhileRefreshCacheTests
         while (!held && DateTime.UtcNow < deadline)
         {
             await cache.GetAsync("new", _ => Task.FromResult("new"));
-            held = await cache.GetAsync("new", _ => Task.FromResult("reloaded")) == "new";
+            // Held = the second call does not load. Do not compare values: the second call can be the one that gets admitted.
+            held = true;
+            await cache.GetAsync("new", _ => { held = false; return Task.FromResult("new"); });
             if (!held)
                 await Task.Delay(20);
         }
