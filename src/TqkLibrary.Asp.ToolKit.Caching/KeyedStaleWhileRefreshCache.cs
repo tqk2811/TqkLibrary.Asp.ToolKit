@@ -148,6 +148,13 @@ namespace TqkLibrary.Asp.ToolKit.Caching
         private async Task<T> GetNewAsync(TKey key, Func<StaleWhileRefreshCache<T>, Task<T>> get)
         {
             var slot = _pending.GetOrAdd(key, _ => new StaleWhileRefreshCache<T>(_timeProvider, _ttl, _logger, _failureHoldFor, _maxStaleBackoff, _lockWaitTimeout));
+            // The cache miss may have raced a Promote that stored the slot and then left _pending: GetOrAdd above then
+            // made a fresh slot. Use the stored one instead of loading again and overwriting it.
+            if (_cache.TryGetValue(ToCacheKey(key), out StaleWhileRefreshCache<T>? stored) && !ReferenceEquals(stored, slot))
+            {
+                _pending.TryRemove(new KeyValuePair<TKey, StaleWhileRefreshCache<T>>(key, slot));
+                return await get(stored!).ConfigureAwait(false);
+            }
             try
             {
                 return await get(slot).ConfigureAwait(false);

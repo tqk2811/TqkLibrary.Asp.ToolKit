@@ -13,14 +13,14 @@ namespace TqkLibrary.Asp.ToolKit.Integration
             try
             {
                 httpResponseMessage.EnsureSuccessStatusCode();
+                Stream stream = await httpResponseMessage.Content.ReadAsStreamAsync(cancellationToken);
+                return new HttpClientStreamWrapper(httpResponseMessage, stream);
             }
             catch
             {
                 httpResponseMessage.Dispose();
                 throw;
             }
-            Stream stream = await httpResponseMessage.Content.ReadAsStreamAsync();
-            return new HttpClientStreamWrapper(httpResponseMessage, stream);
         }
     }
 }

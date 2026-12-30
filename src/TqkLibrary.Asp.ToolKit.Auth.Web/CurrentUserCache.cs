@@ -40,6 +40,7 @@ namespace TqkLibrary.Asp.ToolKit.Auth.Web
                 resetToken = _reset.Token;
             _cache.Remove(FailurePrefix + sessionId);
             _cache.Set(KeyPrefix + sessionId, user, new MemoryCacheEntryOptions()
+                .SetSize(1) // the app's shared cache may have a SizeLimit; unset Size would throw on every request
                 .SetAbsoluteExpiration(_options.Value.CurrentUserCacheLifetime)
                 .AddExpirationToken(new CancellationChangeToken(resetToken)));
         }
@@ -59,6 +60,7 @@ namespace TqkLibrary.Asp.ToolKit.Auth.Web
             lock (_resetLock)
                 resetToken = _reset.Token;
             _cache.Set(FailurePrefix + sessionId, true, new MemoryCacheEntryOptions()
+                .SetSize(1) // the app's shared cache may have a SizeLimit; unset Size would throw on every request
                 .SetAbsoluteExpiration(duration)
                 .AddExpirationToken(new CancellationChangeToken(resetToken)));
         }

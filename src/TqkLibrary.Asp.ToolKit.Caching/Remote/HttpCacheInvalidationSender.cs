@@ -83,14 +83,16 @@ namespace TqkLibrary.Asp.ToolKit.Caching.Remote
             bool disabledByReload = false;
             while (!stoppingToken.IsCancellationRequested)
             {
+                // Groups read but not sent yet: flushed once when the host stops in the middle of this batch.
+                HashSet<TGroup>? batch = null;
                 try
                 {
                     var first = await reader.ReadAsync(stoppingToken).ConfigureAwait(false);
+                    batch = new HashSet<TGroup> { first };
                     var debounce = _options.CurrentValue.Debounce;
                     if (debounce > TimeSpan.Zero)
                         await Task.Delay(debounce, _timeProvider, stoppingToken).ConfigureAwait(false);
 
-                    var batch = new HashSet<TGroup> { first };
                     while (reader.TryRead(out var next))
                         batch.Add(next);
 
@@ -118,6 +120,7 @@ namespace TqkLibrary.Asp.ToolKit.Caching.Remote
                 }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                 {
+                    await FlushOnStopAsync(reader, batch).ConfigureAwait(false);
                     break;
                 }
                 catch (ChannelClosedException)
@@ -129,6 +132,32 @@ namespace TqkLibrary.Asp.ToolKit.Caching.Remote
                     // The background loop must not die because of one unexpected failure.
                     _logger.LogWarning(ex, "Unexpected error while sending cache invalidation");
                 }
+            }
+        }
+
+        /// <summary>
+        /// Host stopping: sends what is still queued (plus the batch being debounced) once, bounded by
+        /// <see cref="CacheInvalidationSenderOptions.Timeout"/>, so a write made right before a restart still reaches
+        /// the other processes. Real time is used on purpose: shutdown must not wait on an injected clock.
+        /// </summary>
+        private async Task FlushOnStopAsync(ChannelReader<TGroup> reader, HashSet<TGroup>? batch)
+        {
+            batch ??= new HashSet<TGroup>();
+            while (reader.TryRead(out var next))
+                batch.Add(next);
+            if (batch.Count == 0)
+                return;
+            var options = _options.CurrentValue;
+            if (!options.IsEnabled || !TryGetTargetUri(options, out var targetUri))
+                return;
+            using var deadline = new CancellationTokenSource(options.Timeout);
+            try
+            {
+                await SendWithRetryAsync(batch, options, targetUri, deadline.Token).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Could not send cache invalidation while stopping; dropped ({Groups})", string.Join(",", batch));
             }
         }
 

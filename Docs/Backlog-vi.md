@@ -2,53 +2,18 @@
 
 Việc còn treo và đề xuất của thư viện. Mỗi mục: vấn đề, vị trí, vì sao nên làm, ngày ghi. Xử lý xong thì xoá mục trong cùng commit.
 
-### [Thấp] DownloadFile rò HttpResponseMessage khi đọc stream lỗi và bỏ qua token
+### [Thấp] HttpClientStreamWrapper.Length trả Content-Length, có thể khác số byte thật
 
-- **Vấn đề**: `ReadAsStreamAsync()` gọi không truyền `cancellationToken` và nằm ngoài khối try; nếu nó ném lỗi thì `httpResponseMessage` không được dispose.
-- **Vị trí**: `src/TqkLibrary.Asp.ToolKit.Integration/DownloadFile.cs:12-23`.
-- **Vì sao**: rò kết nối HTTP trong pool khi lỗi; hủy không có tác dụng ở bước này.
+- **Vấn đề**: `Length` trả header `Content-Length`, có thể khác số byte thật của stream (vd nội dung đã được giải nén tự động). Đổi sang ném `NotSupportedException` khi stream không seek được là thay đổi hành vi công khai, cần user quyết.
+- **Vị trí**: `src/TqkLibrary.Asp.ToolKit.Integration/HttpClientStreamWrapper.cs` (thuộc tính `Length`).
+- **Vì sao**: người gọi dùng `Length` để cấp buffer/hiện tiến độ sẽ sai.
 - **Ngày ghi**: 2026-11-30
-
-### [Thấp] HttpClientStreamWrapper thiếu override Memory/Span, dispose hai lần, Length dễ sai
-
-- **Vấn đề**: không override `ReadAsync(Memory<byte>, ...)`/`Read(Span<byte>)` nên `Stream` gốc chuyển qua bản mảng (thuê buffer + copy). `DisposeAsync` dispose `_stream`/`_httpResponseMessage` rồi gọi `base.DisposeAsync()`, mà bản gốc gọi lại `Dispose(true)` nên dispose lần hai. `Length` trả header `Content-Length`, có thể khác số byte thật của stream (vd nội dung đã được giải nén tự động).
-- **Vị trí**: `src/TqkLibrary.Asp.ToolKit.Integration/HttpClientStreamWrapper.cs:15-26`, `src/TqkLibrary.Asp.ToolKit.Integration/HttpClientStreamWrapper.cs:36`, `src/TqkLibrary.Asp.ToolKit.Integration/HttpClientStreamWrapper.cs:40-42`.
-- **Vì sao**: hiệu năng khi copy stream lớn, và hành vi dispose/Length khó đoán.
-- **Ngày ghi**: 2026-11-30
-
-### [Vừa] CurrentUserCache ném lỗi khi app đăng ký IMemoryCache có SizeLimit
-
-- Vấn đề: `CurrentUserCache.Set` và `SetFailure` ghi vào `IMemoryCache` dùng chung của app mà không đặt `Size`. Khi app cấu hình `AddMemoryCache(o => o.SizeLimit = ...)`, `MemoryCache.Set` ném `InvalidOperationException` ("Cache entry must specify a value for Size when SizeLimit is set") ở mọi request đã đăng nhập, nên mọi trang có cookie đều lỗi 500. `DeviceChallengeService` đã xử lý đúng chuyện này (`Size = 1`, có comment), còn `CurrentUserCache` thì chưa.
-- Vị trí: `src/TqkLibrary.Asp.ToolKit.Auth.Web/CurrentUserCache.cs:42-44`, `src/TqkLibrary.Asp.ToolKit.Auth.Web/CurrentUserCache.cs:61-63`
-- Vì sao: crash toàn site chỉ vì app bật SizeLimit cho cache của nó; sửa: thêm `.SetSize(1)` cho cả hai entry (hoặc dùng `MemoryCache` riêng như `DeviceBindingCache`), kèm test với `SizeLimit`.
-- Ngày ghi: 2026-11-30
-
-### [Vừa] PostData.PostAsJsonAsync đọc toàn bộ body rồi bỏ, không truyền token, làm mất nội dung lỗi
-
-- Vấn đề: `ReadAsStringAsync()` đọc hết body (không giới hạn kích thước, không truyền `cancellationToken`) vào biến `body` không dùng tới, sau đó `EnsureSuccessStatusCode()` ném `HttpRequestException` mà không kèm body đó.
-- Vị trí: `src/TqkLibrary.Asp.ToolKit.Integration/PostData.cs:14-18`
-- Vì sao: response lớn làm tốn bộ nhớ vô ích, việc hủy không có tác dụng ở bước đọc body, người gọi mất thông tin lỗi của server. Sửa: bỏ dòng đọc body, hoặc chỉ đọc khi status lỗi (truyền token) và đưa body vào exception.
-- Ngày ghi: 2026-11-30
-
-### [Vừa] HttpCacheInvalidationSender làm mất invalidation đang chờ khi app tắt
-
-- Vấn đề: khi `stoppingToken` bị huỷ, `Task.Delay(debounce, ..., stoppingToken)` ném OCE và vòng lặp `break`; nhóm `first` vừa đọc cùng mọi phần tử còn trong channel bị bỏ, không có lượt gửi cuối (flush). Process khác giữ dữ liệu cũ tới hết TTL.
-- Vị trí: `src/TqkLibrary.Asp.ToolKit.Caching/Remote/HttpCacheInvalidationSender.cs:91`, `src/TqkLibrary.Asp.ToolKit.Caching/Remote/HttpCacheInvalidationSender.cs:119`
-- Vì sao: một lệnh ghi DB xong ngay trước lúc deploy/restart thì invalidation của nó không bao giờ tới process khác. Sửa: khi dừng thì gom batch còn lại rồi gửi một lần bằng token có timeout ngắn (vd `HostOptions.ShutdownTimeout`), log Warning các nhóm bị bỏ.
-- Ngày ghi: 2026-11-30
 
 ### [Vừa] HttpCacheInvalidationNotifier bỏ invalidation khi channel đầy mà không log
 
 - Vấn đề: channel `DropOldest` cùng `TryWrite` bỏ nhóm cũ nhất khi đầy (vd sender đang retry lâu vì target chết). Không có log hay counter nào báo nhóm đã bị bỏ.
 - Vị trí: `src/TqkLibrary.Asp.ToolKit.Caching/Remote/HttpCacheInvalidationNotifier.cs:24`, `src/TqkLibrary.Asp.ToolKit.Caching/Remote/HttpCacheInvalidationNotifier.cs:38`
 - Vì sao: mất invalidation âm thầm thì cache ở process khác sai mà không ai biết. Vì TGroup là enum, số giá trị hữu hạn nên dùng một tập "dirty" (HashSet hoặc bitmask) thay cho hàng đợi: không bao giờ phải bỏ, và tự gộp trùng.
-- Ngày ghi: 2026-11-30
-
-### [Thấp] Thiếu test cho CurrentUserCache khi IMemoryCache có SizeLimit
-
-- Vấn đề: lỗi ở mục trên không bị test nào chặn; `DeviceChallengeService` có cùng rủi ro nhưng đã sửa, cho thấy đây là chỗ dễ tái phát.
-- Vị trí: `src/TqkLibrary.Asp.ToolKit.Auth.Web/CurrentUserCache.cs:36-64`
-- Vì sao: một test dựng `MemoryCache` với `SizeLimit` rồi gọi `Set`/`SetFailure` là đủ chặn hồi quy.
 - Ngày ghi: 2026-11-30
 
 ### [Thấp] CookieModel.ToCookie ném lỗi với Domain rỗng và Expires mất Kind khi lưu/đọc lại
@@ -63,13 +28,6 @@ Việc còn treo và đề xuất của thư viện. Mỗi mục: vấn đề, v
 - Vấn đề: `SessionAccessCache.GetAsync` gọi `load` không bắt lỗi; handler cũng không bắt, nên DB lỗi/timeout ném thẳng ra khỏi `HandleAuthenticateAsync`, cả với endpoint `[AllowAnonymous]` có token (middleware authentication chạy trước authorization).
 - Vị trí: `src/TqkLibrary.Asp.ToolKit.Auth.Api/SessionTokenAuthenticationHandler.cs:77`, `src/TqkLibrary.Asp.ToolKit.Auth.Api/SessionAccessCache.cs:89`
 - Vì sao: endpoint ẩn danh cũng sập khi store lỗi; client không phân biệt được lỗi tạm thời. Sửa: ghi tài liệu rõ hành vi này, hoặc bắt lỗi (trừ `OperationCanceledException` do `RequestAborted`), log, và trả `AuthenticateResult.Fail` kèm lý do riêng (vd `Unavailable`).
-- Ngày ghi: 2026-11-30
-
-### [Thấp] KeyedStaleWhileRefreshCache: hở giữa miss cache và Promote nên load trùng rồi ghi đè slot vừa nạp
-
-- Vấn đề: caller A miss `_cache.TryGetValue` đúng lúc caller B đang `Promote` (đã `Set` vào cache và gỡ khỏi `_pending`). Khi đó A `GetOrAdd` ra slot MỚI, load lại lần nữa, rồi `Promote` của A `Set` đè slot của B (slot này đã có giá trị).
-- Vị trí: `src/TqkLibrary.Asp.ToolKit.Caching/KeyedStaleWhileRefreshCache.cs:150`, `src/TqkLibrary.Asp.ToolKit.Caching/KeyedStaleWhileRefreshCache.cs:170`
-- Vì sao: tốn một lần load thừa mỗi khi race xảy ra (stampede nhỏ, chỉ quanh lúc key mới vào). Sửa: trong `GetNewAsync`, sau `GetOrAdd` kiểm lại `_cache.TryGetValue` và dùng slot đã có nếu tìm thấy; hoặc dùng `AddOrGet` thay `Set` khi Promote.
 - Ngày ghi: 2026-11-30
 
 ### [Thấp] DispatchQueue không có chế độ tắt êm (drain): việc đang chờ luôn bị huỷ
